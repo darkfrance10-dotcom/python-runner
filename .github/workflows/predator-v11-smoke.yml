@@ -30,6 +30,12 @@ jobs:
       - name: Install deps
         run: pip install -r predator-v11/requirements.txt
 
+      - name: Verify Telegram token (getMe)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_V11 }}
+        run: |
+          curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getMe" | python3 -c "import json,sys; d=json.load(sys.stdin); print('bot:', d.get('result',{}).get('username'), '| ok:', d.get('ok')); sys.exit(0 if d.get('ok') else 1)"
+
       - name: Run v1.1 (Vision spot, ~150 s)
         env:
           TRADING_MODE: PAPER
@@ -40,6 +46,8 @@ jobs:
           BINANCE_REST_URL: https://data-api.binance.vision
           BINANCE_DEPTH_PATH: /api/v3/depth
           DB_PATH: ${{ github.workspace }}/state/predator-v11/smoke.db
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_V11 }}
+          TELEGRAM_ALLOWED_USER_IDS: ${{ secrets.TELEGRAM_AUTHORIZED_USER_ID }}
         run: |
           cd predator-v11
           timeout ${{ github.event.inputs.seconds || '150' }} python3 -u -m predator || [ $? -eq 124 ]
