@@ -22,6 +22,12 @@
   Limite connue : chaque relais 6 h remet à zéro l'apprentissage en
   mémoire (régime ~3 h de chauffe, modèles en ligne) — les positions et
   le capital survivent dans `state/predator/paper.db`.
+- **Flux Binance depuis les runners US (mesuré 28 nov.)** : binance.com
+  et fapi répondent **HTTP 451** (géo-bloc US) — le flux spot passe par
+  Binance Vision (`data-stream.binance.vision`, public, testé OK) et
+  les futures sont désactivés (spot-only : le modèle OFI, 100 % spot,
+  reste actif ; funding/liquidations neutres). Le bot complet
+  (avec futures) demandera un VPS hors US.
 - Prochain signal : lun. 30 nov. 09:15 UTC, règlement 16:05 UTC (lun-ven).
 - **Chaîne never-stop PROUVÉE** : run test 3 min 46090618630 SUCCESS
   (3 passages bot, arrêt propre, 0 relance) → run suivant 46090892966

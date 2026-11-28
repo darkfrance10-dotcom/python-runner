@@ -29,7 +29,7 @@ async def amain():
     notifier = Notifier()
     queue = asyncio.Queue(50000)
     rec = Recorder(raw_dir)
-    feed = BinanceFeed(symbols, queue, env.get("BINANCE_SPOT_WS", "wss://stream.binance.com:9443/stream"),
+    feed = BinanceFeed(symbols, queue, env.get("BINANCE_SPOT_WS", "wss://data-stream.binance.vision/stream"),
                        env.get("BINANCE_FUTURES_WS", "wss://fstream.binance.com/stream"),
                        env.get("BINANCE_FUTURES_REST", "https://fapi.binance.com"), rec)
     eng = TradingEngine(pf, risk, symbols, notifier=notifier, data_ok=lambda: feed.healthy,

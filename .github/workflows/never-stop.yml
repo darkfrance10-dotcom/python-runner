@@ -52,6 +52,14 @@ jobs:
           LIVE_TRADING_ENABLED: "false"
           INITIAL_CAPITAL: "1000"
           SYMBOLS: BTCUSDT,ETHUSDT
+          # Spot via Binance Vision (public, pas de géo-bloc) : binance.com
+          # répond HTTP 451 depuis les runners US. Futures désactivés
+          # (fstream + fapi en 451/timeout) -> bot en spot-only ; le
+          # modèle OFI (100 % spot) reste actif, les signaux funding /
+          # liquidations sont neutres. Plein bot = VPS hors US.
+          BINANCE_SPOT_WS: wss://data-stream.binance.vision/stream
+          BINANCE_FUTURES_WS: ""
+          BINANCE_FUTURES_REST: ""
         run: python -u host.py
 
       - name: Commit state back

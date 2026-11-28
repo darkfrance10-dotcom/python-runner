@@ -132,9 +132,16 @@ class BinanceFeed:
         low = [s.lower() for s in self.symbols]
         spot = [f"{s}@depth20@100ms" for s in low] + [f"{s}@aggTrade" for s in low]
         fut = [f"{s}@markPrice@1s" for s in low] + [f"{s}@forceOrder" for s in low]
-        return [asyncio.create_task(self._ws_loop("spot", self.spot_ws, spot, parse_spot)),
-                asyncio.create_task(self._ws_loop("futures", self.fut_ws, fut, parse_futures)),
-                asyncio.create_task(self._oi_loop()), asyncio.create_task(self._watchdog())]
+        # Runner patch : un endpoint vide désactive le flux (ex. futures
+        # géo-bloquées depuis les runners US — HTTP 451). Le bot tourne
+        # alors en spot-only : le modèle OFI (100 % spot) reste actif.
+        tasks = [asyncio.create_task(self._ws_loop("spot", self.spot_ws, spot, parse_spot))]
+        if self.fut_ws:
+            tasks.append(asyncio.create_task(self._ws_loop("futures", self.fut_ws, fut, parse_futures)))
+        if self.fut_rest:
+            tasks.append(asyncio.create_task(self._oi_loop()))
+        tasks.append(asyncio.create_task(self._watchdog()))
+        return tasks
 
 
 async def _smoke():
@@ -142,9 +149,9 @@ async def _smoke():
     cfg_env = os.environ
     q = asyncio.Queue(10000)
     feed = BinanceFeed(cfg_env.get("SYMBOLS", "BTCUSDT").split(","), q,
-                       cfg_env.get("BINANCE_SPOT_WS", "wss://stream.binance.com:9443/stream"),
-                       cfg_env.get("BINANCE_FUTURES_WS", "wss://fstream.binance.com/stream"),
-                       cfg_env.get("BINANCE_FUTURES_REST", "https://fapi.binance.com"), Recorder())
+                       cfg_env.get("BINANCE_SPOT_WS", "wss://data-stream.binance.vision/stream"),
+                       cfg_env.get("BINANCE_FUTURES_WS", ""),
+                       cfg_env.get("BINANCE_FUTURES_REST", ""), Recorder())
     ts = feed.tasks()
     counts = {}
     t0 = time.time()
