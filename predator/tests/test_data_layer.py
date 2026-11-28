@@ -230,6 +230,27 @@ async def test_bybit_parses_trade_book_tickers_liquidation():
     assert liq.side == "short" and liq.price == 59400.0 and liq.qty == 1.5  # Sell liquidates a long
     sub = json.loads(ws.state["ws"].sent[0])
     assert sub["op"] == "subscribe" and "publicTrade.BTCUSDT" in sub["args"]
+    # No liquidation topic: Bybit linear rejects it ("handler not found") and
+    # one bad topic kills the whole subscribe (proven live, run 46158505201).
+    assert not any("liquidation" in a for a in sub["args"])
+
+
+@pytest.mark.asyncio
+async def test_rejected_subscribe_fails_loud_not_silent():
+    """A subscribe rejection must raise, never hang the stream silently."""
+    ws = make_ws_connect([json.dumps({
+        "success": False, "ret_msg": "error:handler not found,topic:liquidation.BTCUSDT",
+        "conn_id": "x", "req_id": "", "op": "subscribe"})])
+    ad = BybitAdapter(["BTCUSDT"], ws_connect=ws)
+    with pytest.raises(AdapterUnavailable, match="handler not found"):
+        async for _ in ad.stream("BTCUSDT"):
+            pass
+    ws_okx = make_ws_connect([json.dumps({
+        "event": "error", "code": "60012", "msg": "Invalid channel"})])
+    ad_okx = OkxAdapter(["BTCUSDT"], ws_connect=ws_okx)
+    with pytest.raises(AdapterUnavailable, match="Invalid channel"):
+        async for _ in ad_okx.stream("BTCUSDT"):
+            pass
 
 
 @pytest.mark.asyncio

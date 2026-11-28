@@ -24,7 +24,7 @@ async def raw_ws_probe(adapter, symbol: str) -> None:
     if adapter.name == "bybit":
         sub = {"op": "subscribe", "args": [
             f"publicTrade.{symbol}", f"orderbook.1.{symbol}",
-            f"tickers.{symbol}", f"liquidation.{symbol}"]}
+            f"tickers.{symbol}"]}
     else:
         inst = adapter.to_exchange_symbol(symbol)
         sub = {"op": "subscribe", "args": [

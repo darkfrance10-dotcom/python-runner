@@ -87,12 +87,26 @@ class BybitAdapter(ExchangeAdapter):
 
     # ----------------------------------------------------------------- WS
     async def stream(self, symbol: str) -> AsyncIterator[object]:
+        # NOTE: NO liquidation topic here. `liquidation.BTCUSDT` is rejected
+        # by the linear public stream ("error:handler not found", proven live
+        # 28 Nov 2026, run 46158505201) — and one bad topic rejects the WHOLE
+        # subscribe, so the stream would go silent. Liquidations come from
+        # OKX (primary source) instead; the parse branch below stays for
+        # completeness if Bybit ever serves the topic.
         sub = {"op": "subscribe", "args": [
             f"publicTrade.{symbol}", f"orderbook.1.{symbol}",
-            f"tickers.{symbol}", f"liquidation.{symbol}"]}
+            f"tickers.{symbol}"]}
         async for raw in self._ws_messages(self.ws_url, sub):
             try:
-                ev = self.parse_message(json.loads(raw), time.time())
+                d = json.loads(raw)
+            except (KeyError, ValueError, TypeError):
+                continue
+            # A rejected subscribe must fail LOUD, never hang silently.
+            if isinstance(d, dict) and d.get("success") is False:
+                raise AdapterUnavailable(
+                    f"Bybit subscribe rejected: {d.get('ret_msg')}")
+            try:
+                ev = self.parse_message(d, time.time())
             except (KeyError, ValueError, TypeError):
                 continue
             if ev is None:

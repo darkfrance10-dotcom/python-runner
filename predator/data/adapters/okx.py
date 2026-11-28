@@ -113,7 +113,15 @@ class OkxAdapter(ExchangeAdapter):
         sub = {"op": "subscribe", "args": args}
         async for raw in self._ws_messages(self.ws_url, sub):
             try:
-                ev = self.parse_message(json.loads(raw), time.time())
+                d = json.loads(raw)
+            except (KeyError, ValueError, TypeError):
+                continue
+            # A rejected subscribe must fail LOUD, never hang silently.
+            if isinstance(d, dict) and d.get("event") == "error":
+                raise AdapterUnavailable(
+                    f"OKX subscribe error: {d.get('msg')} (code {d.get('code')})")
+            try:
+                ev = self.parse_message(d, time.time())
             except (KeyError, ValueError, TypeError):
                 continue
             if ev is not None:
