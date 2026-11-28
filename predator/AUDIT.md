@@ -725,3 +725,146 @@ perps-feature plumbing). **Full suite: 87 passed from the repo root
 Breakdown: test_core 15 + test_data_layer 21 + test_engine 10 +
 test_claude_core 7 + test_lpi_stage2 15 + test_prediction_stage3 19
 = 87. No Stage 2 regressions.
+
+## 10. Stage 4 — Multi-agent architecture (Part 4) (28 Nov 2026)
+
+Quantitative modules, NOT LLM conversations: specialized modules, async
+computation, structured messages, clearly defined interfaces. Built on top
+of the existing decision path (core LPI -> Arbiter v0 -> Survivor ->
+execution) — no big-bang cutover. Package location decision: the agents
+live in ``predator/core/agents/``, NOT a top-level ``predator/agents/``
+(the §6.1 sketch said ``agents/``). Reason recorded in
+``core/agents/__init__.py``: the agents wrap the core decision path and
+share its imports, and a top-level package would repeat the Stage 2
+shadowing trap (same import string resolving differently by cwd).
+
+### 10.1 Framework
+
+- ``core/agents/messages.py``: ``AgentMessage`` (frozen dataclass:
+  sender, topic, payload dict, event-time ts, correlation id, message
+  id) + the 17-topic vocabulary. Unknown topic / empty sender / non-dict
+  payload / negative ts are refused at construction; a message in flight
+  cannot be mutated (frozen) so a decision traces back to the exact
+  payload that caused it. ``with_payload`` derives a message keeping the
+  correlation id.
+- ``core/agents/bus.py``: ``MessageBus`` — bounded asyncio queues per
+  subscriber (default 1000). Backpressure is explicit: a publish to a
+  full queue DROPS for that subscriber and counts it (``dropped``),
+  never blocks the publisher. No shared mutable state between agents —
+  the only cross-agent state is the bus and the persisted state store.
+- ``core/agents/base.py``: ``Agent`` — ``topics``, async ``on_message`` /
+  ``tick`` / ``start`` / ``stop``, per-call latency + error counters in
+  ``health()``. ``handle()`` counts errors so one bad message never
+  kills the agent.
+- ``core/agents/orchestrator.py``: ``Orchestrator`` — ``step(tick)``
+  feeds one tick to RADAR then pumps the bus to quiescence (bounded
+  25 rounds). Delivery is concurrent (``asyncio.gather``) with a
+  per-agent timeout (``agent.timeout_s``): a timeout is counted against
+  that agent only and its message is dropped for it. Proven by test:
+  a 2 s agent with a 0.1 s timeout adds < 1.5 s to the pump and the fast
+  agent still receives its message.
+- ``core/agents/system.py``: ``build_system()`` wires all 11 agents onto
+  one bus (the single assembly point for tests and the Stage 8 runtime).
+
+### 10.2 Agent inventory (11 — one line each in §10.3; interfaces here)
+
+| Agent | Consumes | Emits | Wraps |
+|---|---|---|---|
+| RADAR | core Ticks / Stage 1 typed events | market.snapshot, market.feed_health | Stage 1 DataLayer types |
+| FLOW | market.snapshot | flow.metrics (OFI, Hawkes ratio, acceleration) | core/lpi.py HawkesFlow + EWZ |
+| LIQUIDITY | market.snapshot (book) | liquidity.state (depth, imbalance, spread, replenishment proxy) | typed BookUpdate |
+| QUANT | market.snapshot | prediction.forecast (all horizons), quant.monitor, regime.state | core/horizons.py + monitoring.py + regime.py |
+| MACRO | market.snapshot (clock) | macro.events | pluggable provider (NoOp / file JSONL) |
+| MEMORY | market.snapshot | memory.recall (k-NN base rate) | own SQLite memory.db |
+| PREDICTOR | prediction.forecast | prediction.consensus (one tradeable horizon) | core/horizons.py tradeable() gate |
+| ARBITER | consensus, opportunity, liquidity, macro, memory | decision (BUY/SELL/WAIT/REJECT + reasons) | core/arbiter.py decide() |
+| SURVIVOR | decision, account.equity, snapshot | order.approved / order.veto / risk.halt | core/survivor.py Survivor |
+| EXECUTION | order.approved, snapshot | order.fill, account.equity | core/execution.py PaperAccount |
+
+Deliberate split, QUANT vs PREDICTOR: QUANT OWNS the engine (the only
+agent that steps ``MultiHorizonLPI``); PREDICTOR never steps a model —
+it selects the tradeable horizon (``tradeable()`` gate re-checked on the
+forecast payload) and emits one consensus. Two owners of one engine
+would have been a bug; the split is documented in both modules.
+
+HUNTER detection types shipped (full Part 5 taxonomy is Stage 5):
+``liquidity_imbalance`` (|imb| >= 0.6 with depth) and
+``aggressive_flow_acceleration`` (|Hawkes acceleration| >= 0.5).
+``raw_score`` is a 0–1 detection strength, NOT a probability of success
+(Part 5: high model score != high probability of success).
+
+MACRO is honestly empty by default: ``NoOpMacroProvider`` reports
+``available=False`` and zero events with the payload note "no macro
+data"; ``FileMacroProvider`` reads an events JSONL file if present and
+nothing else. No real calendar feed exists yet — that integration is
+explicitly later work, and no macro event is ever invented.
+
+MEMORY: SQLite ``state/predator/memory.db`` (own file, not a state-store
+row — the state store holds versioned model state, MEMORY holds raw
+historical rows). Feature vector [ret_1tick, imbalance, flow_norm];
+outcome resolves only from later prices (horizon_ticks per row); recall
+is k nearest neighbours with a resolved outcome, base rate = fraction
+up, None when nothing is recalled (unknown, not 0.5). Retrieval is a
+linear scan — fine at thousands of rows; an index is Stage 10 work past
+~100k rows (documented in the module).
+
+### 10.3 Veto proof (SURVIVOR absolute — audit F-02 closed on this path)
+
+Three independent mechanisms, each proven by a test in
+``test_agents_stage4.py`` (``test_survivor_veto_cannot_be_bypassed``,
+``test_execution_rejects_forged_approval``):
+
+1. **Structural**: EXECUTION subscribes ONLY to ``order.approved`` —
+   never to ``decision``. A decision published straight at EXECUTION
+   produces no fill (the test publishes one and asserts
+   ``execution.fills == []``). There is no code path from a vetoed
+   decision to a fill.
+2. **Flag gate**: an ``order.approved`` is accepted only with
+   ``survivor_approved: True``; a forged approval without the flag is
+   ignored and counted (``rejected_forgeries``).
+3. **Persistence (F-02)**: SURVIVOR risk state (equity, peak, day-start,
+   halted, reason) saves to the Stage 1 state store as
+   ``core_survivor_<name>`` v1 on every halt transition and on
+   ``save()``, and restores at construction. Proven by
+   ``test_risk_state_persistence_across_restart``: a daily-loss halt
+   (equity 960 vs day-start 1000, peak 1020) survives a fresh agent on
+   the same store with halt + reason + budgets intact, and the reloaded
+   agent still vetoes. Day rollover is on EVENT time (tick ts // 86400)
+   — the v0 wall-clock bug (F-06) is not repeated.
+
+ARBITER decisions carry every reason (REJECT = hard blocker: STRESSED
+regime / high-impact macro event / strongly contradicting memory base
+rate; WAIT = no edge). A decision is data, not an order.
+
+### 10.4 What is stubbed / deferred (not silently dropped)
+
+- MACRO real calendar feed: provider interface shipped, NoOp + file
+  providers only. A real feed (no API keys in this stage) is a later
+  integration; ARBITER already consumes the topic.
+- HUNTER full Part 5 taxonomy (absorption, liquidation cascades, OI,
+  funding dislocations, spot/perp divergence, ...): Stage 5 work. The
+  two shipped types prove the plumbing end to end.
+- LIQUIDITY true cancellations: the book alone cannot separate an add
+  from a cancel that never printed, so ``depth_delta_proxy`` is labeled
+  a proxy. Per-order add/cancel events are Stage 5 work.
+- MEMORY retrieval is a linear scan; index past ~100k rows is Stage 10.
+- The paper runtime (``run_core_paper.py`` / ``run_recorded``) still
+  runs the single-horizon LPI — wiring the agent system into the paper
+  runtime is Stage 8 work (the agents are the library; ``build_system``
+  + ``Orchestrator.run`` is the harness for it).
+
+### 10.5 Stage 4 test evidence
+
+New tests: ``predator/tests/test_agents_stage4.py`` (18 tests: message
+schema, bus backpressure counting, interface conformance of all 11
+agents, slow-agent timing assertion, SURVIVOR veto + forged-approval
+rejection, risk-state persistence round-trip, MACRO no-op honesty +
+file provider, MEMORY round-trip + base-rate 0.8 on synthetic data,
+FLOW/LIQUIDITY metric values, both HUNTER detection types, QUANT
+prediction-object completeness (all Part 7 fields) + PREDICTOR gating,
+ARBITER BUY/WAIT/REJECT incl. STRESSED + FOMC, RADAR feed health +
+typed BookUpdate, end-to-end 150-tick synthetic pipeline, injected
+consensus -> BUY -> approved -> fill). **Full suite: 105 passed from
+the repo root (99.38 s) AND 105 passed from inside ``predator/``
+(100.63 s)** — ``/tmp/pred-stage3-venv`` (pytest 9.2.0), 28 Nov 2026.
+Breakdown: 87 Stage 1–3 tests + 18 new Stage 4 tests. No regressions.

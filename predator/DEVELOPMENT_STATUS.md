@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~17:30 CET — Stage 2 DONE (Claude core integrated + LPI v1).
+Last update: 28 Nov 2026 ~18:00 CET — Stage 4 DONE (11 agents + framework + veto proof).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -418,12 +418,84 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
   Stage 8 work (the engine is the library; the runtime integration is a
   later stage).
 
+## Stage 4 — Agents (Part 4) — DONE (28 Nov 2026)
+
+### 4a. Agent framework — DONE
+- `predator/core/agents/` (decision recorded in `core/agents/__init__.py`
+  and AUDIT.md §10: inside `core/` because the agents wrap the core
+  decision path and share its imports; a top-level `predator/agents/`
+  would repeat the Stage 2 shadowing trap).
+- `messages.py`: frozen `AgentMessage` (sender, topic, payload dict,
+  event-time ts, correlation id, message id) + 17-topic vocabulary;
+  unknown topic / bad payload refused at construction.
+- `bus.py`: bounded pub/sub (default 1000/queue); full-queue publishes
+  DROP and count, never block the publisher.
+- `base.py`: `Agent` — `topics`, async `on_message` / `tick` /
+  `start` / `stop`, latency + error counters in `health()`.
+- `orchestrator.py`: concurrent delivery with per-agent timeouts (a slow
+  agent is counted and dropped, never blocks the loop — timing-asserted
+  in tests); `step(tick)` pumps to quiescence (25 rounds max);
+  `run()` is the long-lived loop for the Stage 8 runtime.
+- `system.py`: `build_system()` wires all 11 agents onto one bus.
+
+### 4b. The 11 agents — DONE
+- RADAR: core Ticks + Stage 1 typed events in; `market.snapshot` +
+  `market.feed_health` out (per-feed `data_ok`, staleness on event time).
+- HUNTER: 2 detection types working end to end — `liquidity_imbalance`
+  and `aggressive_flow_acceleration`; typed candidates with raw score
+  (NOT a probability), never a decision. Full Part 5 taxonomy is Stage 5.
+- FLOW: OFI, buy/sell intensity, Hawkes excitation (Stage 2 `HawkesFlow`).
+- LIQUIDITY: depth, imbalance, spread, top-share, replenishment and a
+  labeled `depth_delta_proxy` (true cancels need per-order events — Stage 5).
+- QUANT: owns the Stage 3 multi-horizon engine + monitors + HMM regime;
+  emits full prediction objects + skill table + regime state.
+- MACRO: pluggable provider interface; `NoOpMacroProvider` (explicit
+  "no macro data") + `FileMacroProvider` (events JSONL only). No real
+  calendar feed yet — later integration, never fabricated events.
+- MEMORY: SQLite `state/predator/memory.db`; feature-vector snapshots +
+  outcomes resolved only from later prices; k-NN recall + base rate
+  (None when unknown, never 0.5). Linear scan (index is Stage 10 work).
+- PREDICTOR: selects the tradeable horizon (`tradeable()` re-checked on
+  the forecast payload) and emits one consensus; never steps a model.
+- EXECUTION: wraps `core/execution.py`; accepts ONLY `order.approved`
+  with `survivor_approved: True`; fills on the NEXT tick's book.
+- ARBITER: v0 `decide()` upgraded to BUY / SELL / WAIT / REJECT from
+  consensus + opportunity + net edge (fees + spread) + regime + memory +
+  macro; every decision carries its reasons.
+- SURVIVOR: wraps `core/survivor.py` with ABSOLUTE veto; risk state
+  (equity, peak, day-start, halted, reason) persisted to the state store
+  as `core_survivor_<name>` — audit F-02 CLOSED on this path (proven by
+  the restart test). Day rollover on event time (F-06 not repeated).
+
+### 4c. Tests — DONE
+- New `predator/tests/test_agents_stage4.py`: 18 tests (see AUDIT.md §10.5).
+- Full suite: **105 passed, 0 failed** from the repo root
+  (`/tmp/pred-stage3-venv/bin/python -m pytest predator/tests/`, 99.38 s)
+  AND **105 passed, 0 failed** from inside `predator/`
+  (`python -m pytest tests/`, 100.63 s) — 87 Stage 1–3 + 18 new Stage 4.
+  No regressions. All results synthetic where market data is involved.
+
+### Stage 4 — what remains / deferred
+- `run_core_paper.py` / `run_recorded` still run the single-horizon LPI;
+  wiring the agent system into the paper runtime is Stage 8 work
+  (`build_system` + `Orchestrator.run` is the harness for it).
+- MACRO real calendar feed (provider interface shipped; NoOp + file only).
+- HUNTER full Part 5 taxonomy; LIQUIDITY true cancel tracking — Stage 5.
+- MEMORY linear-scan retrieval; index past ~100k rows — Stage 10.
+
+### Stage 5 prerequisites (now satisfied)
+- All 11 agents exist with typed interfaces and a tested veto path.
+- HUNTER emits typed candidates; ARBITER consumes them — Stage 5 adds
+  the detection taxonomy + the per-opportunity evaluation layer
+  (directional probability, expectancy, excursions, time-to-target,
+  invalidation probability, costs, uncertainty) on top of these messages.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
 2. **LPI engine (Part 3)** — DONE (28 Nov 2026, see above — Claude core integrated + warm-up, calibration, persistence, live-feed wiring, 2 experimental models with OOS evidence; HMM / forced-flow / multi-horizon deferred to Stage 3).
 3. **Prediction engine (Part 7)** — DONE (28 Nov 2026, see above — multi-horizon LPI, calibration monitoring, HMM regime, forced-flow replaced by a learned prior, perps features rejected on OOS evidence).
-4. **Agents (Part 4)** — RADAR, HUNTER, FLOW, LIQUIDITY, QUANT, MACRO, MEMORY, PREDICTOR, EXECUTION, ARBITER, SURVIVOR (quant modules, async, structured messages).
+4. **Agents (Part 4)** — DONE (28 Nov 2026, see above — 11 quant-module agents, typed message bus, orchestrator with per-agent timeouts, SURVIVOR absolute veto with persisted risk state (F-02 closed), MACRO NoOp/file providers, MEMORY SQLite recall).
 5. **Opportunity discovery + evaluation (Part 5)** — detection layer + evaluation layer (prob, expectancy, excursions, costs, uncertainty).
 6. **ARBITER + SURVIVOR (Part 8)** — BUY/SELL/WAIT/REJECT; SURVIVOR veto absolute, never bypassed.
 7. **Execution engine (Part 9)** — realistic paper fills: queue, partial fills, slippage, impact, latency, funding.
