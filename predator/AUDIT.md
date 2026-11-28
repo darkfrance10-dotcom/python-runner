@@ -1,0 +1,262 @@
+# PROJECT PREDATOR v2 — STAGE 0 AUDIT (Part 2 of the mission)
+
+- **Branch:** `predator-v2` (base `e8160e1`); live v1 on `main` untouched.
+- **Auditor:** Stage 0 subagent, 28 Nov 2026.
+- **Scope:** every file under `predator/` (2,387 lines incl. tests: 15 source modules + 2 test files + MISSION.md / DEVELOPMENT_STATUS.md / README.md / config / probe). No v1 source was modified in this stage.
+- **Method:** full read of all files; test suite run twice (see §1); targeted runtime probes for the claims in §4–§5 (HMM fit cost, Platt bug, drawdown reset, warm-up arithmetic); `grep` for secrets and for dead persistence paths. No network probes were run (Stage 1's job).
+
+---
+
+## 1. Test baseline (measured, not claimed)
+
+Venv built from `predator/requirements.txt` (`/tmp/pred-audit-venv`, Python 3.12.3, pytest 9.2.0, python-telegram-bot ≥21, numpy ≥1.26).
+
+| Run | Command | Result |
+|---|---|---|
+| A (as specified in the task) | `cd ~/workspace/python-unlimited && python -m pytest predator/tests/ -q` | **21 passed, 4 failed, 70.9 s** |
+| B (from inside `predator/`) | `cd predator && python -m pytest tests/ -q` | **23 passed, 2 failed, 69.0 s** |
+| C (from inside `predator/`, proxy env vars unset) | `env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy -u no_proxy -u NO_PROXY python -m pytest tests/ -q` | **25 passed, 0 failed, 69.0 s** |
+
+The 4 failures in run A are **all harness/environment artefacts, not product bugs** — but two of them are real findings (F-01, F-02):
+
+- `test_core.py::test_no_network_or_exchange_code_in_execution` (run A only): opens relative path `execution/paper_executor.py` (`tests/test_core.py:19`) — `FileNotFoundError` when pytest runs from the repo root. The suite is cwd-dependent.
+- `test_engine.py::test_no_real_order_endpoints_anywhere` (run A only): globs `**/*.py` from cwd (`tests/test_engine.py:21`) and skips only paths starting with `tests/`; from the repo root it scans `predator/tests/test_engine.py` itself, which contains the forbidden strings **inside the test's own tuple literal**. Self-matching guard.
+- `test_core.py::test_bot_commands_use_real_state` and `test_bot_gate_rejects_strangers` (runs A and B): `httpx.InvalidURL: Invalid port: ':1]'` raised inside `Application.builder().token(...).build()` (`telegram_ui/bot.py:39`). Root cause: python-telegram-bot's httpx client parses the process proxy environment at construction time, and this VM's `no_proxy` contains bracketed IPv6 entries (`[::1]`, `[fd8b:4f84:7d32:99::1]` …) that httpx's URL parser chokes on. Unsetting the proxy variables makes both tests pass. **This is a real deployment risk, not just a test quirk** — see F-01: any host whose environment carries such `no_proxy` entries (GitHub Actions runners set proxy vars) will crash `PredatorBot` construction at startup, before the engine can do anything. Fix in Stage 13 (or Stage 12): build the Telegram `Application` with `trust_env=False` / an explicit `HTTPXRequest`, and add a test that constructs the bot with hostile proxy env vars set.
+
+**Baseline for v2: 25/25 pass when run from `predator/` with a clean proxy environment; 21/25 when run from the repo root as the task specifies.** The v2 suite must be cwd-independent and proxy-proof (Stage 13).
+
+Test duration (~69 s) is dominated by the synthetic 4 h / 6 h backtests; acceptable, but it will grow — split unit vs. integration runs in v2.
+
+---
+
+## 2. Secrets / hardcoded credentials
+
+`grep -rniE` for `token/api[_-]?key/password/secret = "..."` and for Telegram token patterns (`[0-9]{9}:[A-Za-z0-9_-]{30,}`) across `predator/` (`.py`, `.md`, `.txt`, `.example`): **no matches, no secrets in code or repo.** Token flows only through env vars (`config.py:38`); `Config.__repr__` redacts it (`config.py:12-14`); the bot module never logs request URLs (`telegram_ui/bot.py:1-3`). `.env.example` contains placeholders only; `.gitignore` excludes `.env`, `data/`, `logs/`. **Clean.**
+
+---
+
+## 3. What v1 gets right (keep it)
+
+- **Paper-only by construction.** `config.py:28-31` raises `LiveTradingForbidden` for anything but `PAPER` + live-off; the test suite greps the whole tree for order-API strings (`tests/test_engine.py:20-27`); the executor contains no network code (`tests/test_core.py:17-20`). This guard must survive every v2 stage.
+- **Single event path: live == replay == backtest** (`engine/events.py`, `backtesting/backtest_engine.py:8-22`). The engine consumes `Event`s on event time, never wall clock, in the hot path. This is the correct architecture and v2 keeps it.
+- **Causal execution simulator.** Orders activate at `t + latency` and can only fill against books with `ts >= activation` (`execution/paper_executor.py:57-60, 76-79`); resting limits fill only on a strict trade-through (`:90-97`); fills walk real depth capped by a participation rate (`:99-112`); fees/slippage are charged and visible (`:114-121`). No lookahead in fills.
+- **Honest confidence gate.** Brier skill vs. a slow naive baseline, paired t-statistic with **overlap-adjusted effective sample size** (`intelligence/prediction_engine.py:230-251`) — the code explicitly corrects for the fact that forecasts every 10 s with a 300 s horizon overlap. The null-market test proves the gate holds: on a pure random walk the engine makes **0 trades** (`tests/test_engine.py:33-38`). This is the strongest part of v1.
+- **Skill evaluation is leakage-free in the narrow sense.** In `resolve()` (`prediction_engine.py:198-226`) the (model, baseline) Brier pair for a prediction is recorded **before** any model learns from that prediction, and learning uses only the feature vector stored at forecast time. Labels use only data after the horizon.
+- **Restart-safe portfolio.** Fills are persisted in SQLite with idempotent replay (`engine/portfolio.py:15-22, 44-52`); position meta survives (`engine/trading_engine.py:39-52`); restart test passes.
+- **Telegram never stops the engine.** Notifier is an async queue with retry (`telegram_ui/notifications.py:19-44`); the bot reconnects with backoff (`telegram_ui/bot.py:130-155`); every command passes auth + rate limit + audit log (`:47-52`); dangerous commands need a one-time code (`telegram_ui/authentication.py:28-40`).
+- **Backtesting toolbox is unusually complete for a prototype:** walk-forward with embargo (`backtesting/validation.py:11-29`), Monte Carlo (`:32-45`), deflated Sharpe (`:54-59`), parameter sweep (`:62-64`).
+
+---
+
+## 4. Findings
+
+### HIGH
+
+**F-01 — `PredatorBot` construction crashes on hostile proxy env vars (startup-killer).**
+`telegram_ui/bot.py:39` → httpx parses `HTTP(S)_PROXY` / `NO_PROXY` at `Application.build()`; bracketed IPv6 `no_proxy` entries (`[::1]`) raise `httpx.InvalidURL: Invalid port: ':1]'`. Measured: 2/25 tests fail on this VM because of it; the same failure would kill `main.py` at startup on any host with such env vars. Fix: `trust_env=False` / explicit `HTTPXRequest`, plus a regression test with hostile env vars. (Stage 12/13.)
+
+**F-02 — Drawdown and daily-loss budgets silently reset on every restart.**
+`engine/portfolio.py:36-38` (`_reset`): `peak = initial`, `max_dd = 0.0`, `day_start_equity = initial`. Fills are replayed, but peak/drawdown/day-start are **not** persisted. Measured: a portfolio at −2.04% drawdown shows `max_dd = 0.0%` after a replay-restart on the same DB, with `peak` back at 1000. The system restarts every ~6 h by design, so a bot can lose 9.9%, restart, and get a fresh 10% drawdown budget — the 10% limit in `risk/risk_manager.py:24` is restart-renewable. Same for the 3% daily-loss limit. Fix: persist `peak`, `max_dd`, `day_start_equity` (+ date) in `paper.db` and restore them; add a test that restarts mid-drawdown and asserts the halt still triggers. (Stage 8, SURVIVOR.)
+
+**F-03 — No learned state survives a relay: the bot re-warms for ~3 h out of every 6 h.**
+Nothing persists the OFI logit weights (`prediction_engine.py:35-56`), Platt parameters (`:136-163`), skill pairs / baseline rates (`:165-168`), or the HMM (`intelligence/regime_detection.py:79-84` saves a JSON that **nothing ever loads** — `from_dict` at `:58-64` has zero callers, verified by grep). Measured warm-up arithmetic (all from the code's own constants):
+- Regime: 2,000 samples × 5 s tick = **10,000 s ≈ 2.78 h** before the first non-`UNKNOWN` regime (`regime_detection.py:94-104`; `trading_engine.py:23`).
+- Skill gate at h=300: `n_eff = n / (300/10) = n/30 ≥ 30` → **n ≥ 900 resolved forecasts × 10 s cadence = 9,000 s ≈ 2.5 h + 300 s resolution lag** (`prediction_engine.py:230-251`).
+- OFI confidence ≥ 0.40 needs `n ≥ 200` resolved samples (`:103`: `n/(n+300)`).
+So in a 6 h run the bot can trade only in roughly the second half, and every relay discards all accumulated skill. This is the single biggest v2 blocker and the reason MISSION constraint 4 exists. Fix: versioned model-state persistence (weights, normalizer stats, Platt a/b, skill-pair buffers, baseline counts, HMM params + normalizer) to `state/predator/models/` on a schedule + on shutdown, restored at startup. (Stage 1/2, then 8.)
+
+**F-04 — Down-side Platt calibrator trains on its own calibrated output.**
+`prediction_engine.py:184-186`: `forecast()` stores `raw_p_up` in `meta` but overwrites `p_down` in place with the calibrated value. `resolve()` (`:214-215`) then feeds `raw_p_up` to the "up" calibrator but the **already-calibrated** `p_down` to the "down" calibrator. Verified at runtime: `raw_p_down` is never stored. The down-calibrator therefore fits a mapping from its own outputs to labels — a feedback loop that can drift and silently corrupt `p_down`, which feeds the ensemble, the edge gate and the exit flip. Fix: store `raw_p_down` alongside `raw_p_up` and use it in `resolve()`. One-line fix, add a unit test asserting calibrator inputs are raw. (Stage 3.)
+
+**F-05 — The forced-flow model is half dead in the deployed spot-only configuration, and its priors are unvalidated.**
+`intelligence/prediction_engine.py:107-133`: weights are hand-set, documented as such (`:111`). In spot-only mode (the only mode that runs — futures are 451'd) funding/OI/liquidation events never arrive, so `liq_sell_ratio ≈ 0`, `funding_z = 0`, `oi_chg_5m = 0`: the `exhausted` branch (`:121`) can never fire and the cascade score is driven only by Hawkes-n and flicker. Worse, the "forced" model can **never trigger a trade alone**: its confidence is a constant `0.3` (`:127`) while `conf_min = 0.40` (`intelligence/signal_engine.py:16, 78`). It can only veto (cascade gate) or dilute the ensemble. Fix: either give the forced model a real confidence (or drop the confidence gate for it), and validate every prior weight against resolved outcomes (skill per term) before v2 trusts it. (Stage 2/3.)
+
+**F-06 — `RiskManager.evaluate` mixes wall clock into event time; daily-loss limit is broken in backtests.**
+`engine/trading_engine.py:123` calls `risk.evaluate(pf, marks)` → `portfolio.equity(marks)` with `now=None` → `portfolio.py:83` falls back to `time.time()`. The day rollover therefore uses the **wall-clock** day, while the engine runs on event time. In a multi-day backtest (synthetic events are dated 2023) the day never rolls, so `day_start_equity` never resets and the 3% daily-loss limit is effectively untestable. Fix: thread event time through `evaluate()`/`equity()` everywhere; add a backtest asserting a daily halt fires on synthetic data. (Stage 8/10.)
+
+**F-07 — Halt is latching with no reset path; a halted bot can only be revived by a restart — which also resets the budgets (F-02).**
+`risk/risk_manager.py:20-28, 56-59`: once `halted_reason` is set, `resume()` always refuses ("manual reset required") yet no reset method, command, or procedure exists. The only escape is a process restart, which (F-02) also wipes the drawdown that caused the halt. So the halt is simultaneously unrecoverable **and** evadable by accident. Fix: explicit SURVIVOR reset procedure (Telegram `/reset` with confirmation + audit log, or a fresh-day auto-reset for the daily-loss halt only), with drawdown state persisted (F-02). (Stage 6/8.)
+
+### MEDIUM
+
+**F-08 — Models are pooled across symbols; features are not notional-normalized.**
+`PredictionEngine.models` is keyed by horizon only (`prediction_engine.py:163-168`): BTC and ETH share one logit. But `ofi_norm` (`intelligence/features.py:124`) divides raw quantity deltas by top-of-book quantity — a 0.5 BTC flow and a 0.5 ETH flow are treated identically despite ~20× notional difference. Regime is per-symbol, predictions are not. Decide deliberately in v2: per-symbol heads vs. pooled with notional-normalized features. (Stage 2/3.)
+
+**F-09 — The "limit" entry is effectively a market order.**
+`signal_engine.py:95`: `limit_px = ask * (1 + 2 bps)` — above the ask, so it crosses on arrival and pays taker (`paper_executor.py:86-89`). The resting-limit logic is near-dead code for entries; the 5 s expiry (`trading_engine.py:154`) almost never binds. Either price limits honestly (at/below best, accepting non-fills) or call it a market order and model the cost as such. (Stage 7.)
+
+**F-10 — No multiple-testing correction on the trust gate.**
+Four candidates (2 models × 2 horizons) are each tested at t ≥ 2 with no correction (`prediction_engine.py:242-251`). With 4 chances, the family-wise false-positive rate is materially above the nominal ~2.5%. Minor at this scale, but the 90%-win-rate research (Part 3/12) will add many more candidates — adopt a Bonferroni/Holm or false-discovery control when the model zoo grows. (Stage 3/10.)
+
+**F-11 — Sharpe/Sortino on the 60 s equity curve is inflated by construction.**
+`backtesting/performance.py:19-29`: returns are computed on a curve sampled every 60 s while trades are sparse — most 60 s returns are exactly 0, which deflates volatility and inflates Sharpe; annualization assumes iid 60 s returns (`ppy = 525,600`). Any Sharpe reported from this function overstates risk-adjusted performance. Fix: compute Sharpe on trade returns and/or daily bars, and report it alongside the deflated Sharpe (`validation.py:54-59`) that already exists. (Stage 10.)
+
+**F-12 — `PaperExecutor.orders` is never pruned; `open_orders()` is O(all orders ever) per book.**
+`execution/paper_executor.py:52, 71-73`: filled/cancelled/expired orders accumulate in memory for the whole run and are scanned on every book event (10 books/s/symbol). Negligible in a 6 h run with few trades, but a real leak for a long-lived or high-frequency v2. Prune terminal orders (keep an index of open ones). Same pattern, smaller: `predictions` table (`prediction_engine.py:211`) and `equity` table (`trading_engine.py:146`) grow unboundedly (~52k prediction rows/day at 3 models × 2 horizons × 6/min) with no retention policy. (Stage 7/8.)
+
+**F-13 — Futures/OI failure is silent and the code defaults point at the dead endpoints.**
+`main.py:33-34`: if `BINANCE_FUTURES_WS` / `BINANCE_FUTURES_REST` are absent from the environment, the defaults are `fstream.binance.com` and `fapi.binance.com` — both HTTP 451 from US runners. The OI loop then fails every 15 s forever at `log.debug` (`engine/market_data.py:94-106`), and the futures WS reconnects forever with backoff. `.env.example` sets them empty (safe), but the code default is the trap. The watchdog also only checks spot staleness (`market_data.py:108-113`): futures death produces no alert and no `healthy=False`. Fix: default futures endpoints to empty (spot-only unless explicitly configured); surface per-feed health. (Stage 1.)
+
+**F-14 — No sequence validation, no duplicate detection, mixed clocks.**
+`market_data.py:12-22`: book events are stamped with wall-clock `now`, trades with exchange time `d["T"]` — two clocks in one stream. Depth snapshots carry no `lastUpdateId` check, aggTrades no dedup by trade id, and `_emit` (`:66-74`) writes to the recorder **before** the queue — on `QueueFull` the recorder holds events the engine never saw, so replay ≠ live. Add: single clock source (exchange ts where available, else ingest ts, recorded explicitly), sequence/gap counters, and drop-or-record consistently. (Stage 1.)
+
+**F-15 — HMM fit blocks the event loop; regime model never refits.**
+`RegimeDetector.fit` (`regime_detection.py:79-84`) runs 40 EM iterations synchronously inside `tick()` — measured **0.83 s** for 2,000×3 on this VM (1.5 CPU). During that window no book is processed. After the first fit the model is frozen forever (buffer stops growing, `:94-104`) — no drift adaptation. Also `GaussianHMM.step` (`:49-51`) computes `_logB` **twice** per call. Fix: fit off-loop / in executor, scheduled refits with a forgetting factor, and cache the log-likelihood. (Stage 2.)
+
+**F-16 — Test suite is cwd-dependent and has coverage holes.**
+Runs A vs. B (see §1). Untested: regime detector (fit/step), feature engine (OFI/Hawkes/flicker values), prediction skill/significance math, Platt acceptance, executor expiry path, WS reconnect, recorder day rollover, config edge cases (bad `INITIAL_CAPITAL`, non-numeric user id), risk resume/reset, portfolio day rollover. The walk-forward test (`tests/test_engine.py:104-108`) is named "no_trades_before_embargo" but asserts only window bounds. (Stage 13; add tests in each stage.)
+
+### LOW
+
+**F-17 — `Recorder` flushes every 500 events with no fsync** (`market_data.py:43-49`): a crash loses up to 500 events; raw depth20+aggTrade for 2 symbols is ~2–3 GB/day, which is why raw is kept ephemeral — v2 needs decimation or a compact binary format before raw replay is practical. (Stage 1.)
+**F-18 — `Notifier` drops messages silently past 500 queued** (`telegram_ui/notifications.py:15-16`); audit log has no rotation (`telegram_ui/authentication.py:21-27`); `Authenticator.rate_ok` is global, not per-user (`:14-19`) — with a single authorized user this is fine. (Stage 12.)
+**F-19 — `requirements.txt` uses open minimums (`>=`) with no lockfile** — reproducibility risk on runners; `pytest-asyncio` is listed but unused. Pin in v2. (Stage 13.)
+**F-20 — `main.py` exits if Telegram is unconfigured** (`:17-18`): the engine cannot run headless, although the mission requires the engine to survive Telegram outages. Startup should degrade to engine-only with a loud log. Also `main.py:65` re-execs on restart — acceptable, but it re-runs all warm-up (see F-03). (Stage 12/13.)
+**F-21 — `Portfolio.equity` marks positions at the bid** (`trading_engine.py:62`) — conservative and fine — but `unrealized()` uses cost basis including fees while `exposure()` uses marks; consistent enough, just note it for the v2 ledger spec.
+**F-22 — `synthetic.py` funding events fire every tick (0.25 s)** with a 60 s sampler — harmless; and `walk_forward` replays from t0 per fold (O(folds × n)) — fine at this scale.
+
+---
+
+## 5. Targeted assessments (task §4)
+
+### 5.1 Confidence gate — sound, with the two caveats above
+Statistically the best-designed part of v1: Brier skill vs. a deliberately slow baseline, overlap-adjusted effective n, t ≥ 2, ≥30 effective samples, ≥0.005 skill (`prediction_engine.py:222-251`). No leakage in the pair recording (evaluated pre-update, §3). Caveats: no multiple-testing correction (F-10) and the gate measures **calibrated** probabilities while one calibrator is fed its own output (F-04). The gate is also slow by design: ~2.5 h to first trust at h=300 — acceptable for research, fatal if combined with the 6 h relay reset (F-03).
+
+### 5.2 Execution simulator — causal and honest, with stated limits
+Fills are causal (latency activation, book-ts gating), partial fills and queue participation are modeled, maker/taker fees are charged, limit-resting requires a strict trade-through. Honest gaps: fixed 0.25 s latency (no jitter), fixed 1 bp extra slip (no volatility scaling), no market-impact model beyond the depth walk, resting-fill quantity uses full through-depth rather than traded volume (mildly optimistic, `paper_executor.py:94-97`), no funding, no partial-fill randomness, no order-book queue position. All acceptable for v1; Part 9 requires impact/latency/funding models in v2 (Stage 7).
+
+### 5.3 OFI / logit feature pipeline — causal, one weak estimator
+Every feature at time t uses only events with ts ≤ t (`features.py` docstring, verified by reading `_book`/`_trade`/`snapshot`). OFI follows Cont–Kukanov–Stoikov at top of book. Weak points: the Hawkes branching ratio is a Fano-factor moment approximation, not an MLE fit (docstring admits it, `features.py:131-136`); flicker nets traded volume against vanished depth but trades can occur off the top-5 levels, so it over-subtracts; `liq_base_*` EWMAs use an arbitrary +1000.0 floor in the ratio denominators (`:150-151`); `ofi`/`trades` deques have no `maxlen` (pruned only in `snapshot`, `:24-26, 113-120` — safe as long as `snapshot` runs every tick, fragile if it stalls).
+
+### 5.4 HMM regime — correct filtering, frozen model, long warm-up
+Online use is forward filtering only (causal, `regime_detection.py:49-51`). States ordered by volatility. Before ~2,000 samples the regime is `UNKNOWN` and **no trading is possible** (`signal_engine.py:70`: `allowed_regimes = ("QUIET", "ACTIVE")`). The model is fit once on the first 2,000 samples and never refit; the fit blocks the loop for ~0.83 s (measured). Saved JSON is never reloaded (F-03). `xi` computation can divide by zero if a scaling factor `c[t]` is 0 (`regime_detection.py:44`) — unguarded edge case.
+
+### 5.5 Forced-flow priors — hand-set, unvalidated, half-dead in production
+See F-05. No term has ever been validated against resolved outcomes. The skill gate is the only thing standing between these priors and real trades, and the confidence gate (`0.3 < 0.4`) currently neuters the model entirely as a standalone trigger.
+
+### 5.6 State persistence — exactly what survives a 6 h relay
+| Survives (SQLite `paper.db` + `pos_meta` + `equity` + `predictions.db`) | Lost (in-memory only) |
+|---|---|
+| Fills, cash, positions, realized P&L, trade ledger, position meta (stop/tp/reason/regime), equity curve, prediction log | OFI logit weights + normalizer stats, Platt a/b + buffers, skill-pair buffers, baseline base rates, HMM params + normalizer + buffer, `RiskManager.halted_reason`/`paused`, open/pending orders, `Notifier` queue, `last_feat`/`last_fc`/`last_regime` caches, peak / max_dd / day-start equity (F-02) |
+Open orders are not persisted at all (README admits it): a relay mid-trade leaves the position open with its meta but no working exit order until the next tick's `_manage` re-evaluates — acceptable for 5 s ticks, but a restart during a fast move has no stop in the market (there is never a real stop order; stops are synthetic checks in `_manage`, `signal_engine.py:109-119`).
+
+### 5.7 Failure modes
+- **Binance Vision drops:** spot WS reconnects with backoff (`market_data.py:76-92`); watchdog marks unhealthy after 15 s (`:108-113`); entries blocked via `data_ok` (`trading_engine.py:147-150`); open positions keep being managed against the **last** book (stale marks — exits may trigger late or not at all). No alert distinguishes "feed down" from "quiet market".
+- **Telegram dies:** engine unaffected; notifier queues up to 500 messages then drops oldest (`notifications.py:15-16`); bot reconnects with backoff. `/resume` is blocked while the feed is unhealthy (`telegram_ui/bot.py:121-122`). Startup without Telegram configured is fatal (F-20).
+- **WS reconnects mid-trade:** orders are in-memory; a reconnect does not cancel them. On re-subscribe the combined stream resumes; missed books/trades during the gap are simply absent (no gap detection, F-14). A limit order resting across a gap can fill on the first post-reconnect book — correct behavior, but the fill price may gap through the stop.
+- **Process crash / relay:** positions + meta survive; learned state does not (F-03); halt state does not (F-02/F-07); pending orders vanish.
+
+### 5.8 Missing for the v2 mission (gap map vs. MISSION.md)
+| Mission part | Status in v1 |
+|---|---|
+| SOLUSDT (Part 6) | Absent — symbols are env-configurable, but no SOL-specific handling; pooled models (F-08) would misprice it |
+| Perps: funding / OI / liquidations / mark price | Parsed (`market_data.py:24-32`) but **dead**: fapi/fstream are 451 from US runners; OI loop fails silently (F-13); funding payments not modeled (spot-only) |
+| Bybit / OKX adapters | Absent — single hard-coded Binance parser; no exchange abstraction |
+| Multi-horizon prediction | Two horizons exist (60/300) but **decisions use only h=300** (`signal_engine.py:11, 61-63`); no very-short / intraday / multi-hour horizons, no per-horizon confidence intervals |
+| Calibration | Platt exists but has the F-04 bug and no monitoring/alerting on calibration drift |
+| Walk-forward backtesting | Exists as a module (`backtesting/validation.py`) but never wired to real data; no OOS evaluation on live recordings yet |
+| ARBITER / SURVIVOR separation | Proto-forms only: `DecisionEngine` ≈ arbiter, `RiskManager` ≈ survivor, but no agent interfaces, no structured messages, no independent veto path (SURVIVOR is consulted, not authoritative over the decision path) |
+| Prop-firm adapter | Absent — limits are hard-coded dataclass defaults (`risk/risk_manager.py:5-11`) |
+| LPI / multi-agent (Parts 3–4) | Absent — one OFI logit + one hand-set prior + one HMM |
+| Learning from losses (Part 11) | Absent — no error analysis, no loss attribution, no model monitoring |
+| Opportunity discovery / evaluation (Part 5) | Partial — gates exist but no opportunity object, no expected excursion / time-to-target / invalidation-probability estimates |
+
+---
+
+## 6. Architecture plan for v2
+
+### 6.1 Module layout (keep / replace / rewrite)
+
+```
+predator/
+  config.py                  KEEP (extend: per-exchange endpoints, model-state paths; validate values)
+  main.py                    REWRITE (supervision: feed/engine/telegram as independent tasks; engine-only degrade)
+  data/                      NEW — exchange-independent layer (Stage 1)
+    base.py                  ExchangeAdapter ABC: subscribe(), normalize() -> Event, health()
+    binance.py               Binance Vision spot (keep parse_spot); fapi/fstream optional, disabled by default
+    bybit.py / okx.py        NEW — public WS/REST; reachability probed in Stage 1 (see §6.2)
+    feed.py                  Feed supervisor: multi-adapter, reconnect, sequence/gap detection, single clock
+    recorder.py              from market_data.Recorder: rotation + retention + compact format
+    replay.py                from market_data.replay: deterministic replay + speed control
+  engine/                    KEEP structure, harden
+    events.py                KEEP (+ sequence no., ingest ts, source exchange)
+    market_data.py           DELETE (split into data/)
+    portfolio.py             KEEP + persist peak/max_dd/day-start (F-02) + perps margin/positions later
+    trading_engine.py        KEEP + event-time threading into risk (F-06) + model-state save/load hooks
+  intelligence/              REWRITE in place
+    features.py              KEEP + notional normalization (F-08) + per-symbol state + bounded deques
+    prediction_engine.py     REWRITE: per-symbol or normalized pooled heads; fix Platt down bug (F-04);
+                             multi-horizon (15s/60s/300s/900s/3600s); calibration monitoring
+    regime_detection.py      KEEP HMM + scheduled refit off-loop + persistence (F-03/F-15)
+    signal_engine.py         KEEP as ARBITER core (Stage 6) + opportunity object (Stage 5)
+    lpi/                     NEW (Stage 2): latent-pressure features, Hawkes MLE, change-point, LPI registry
+  agents/                    NEW (Stage 4): RADAR, HUNTER, FLOW, LIQUIDITY, QUANT, MACRO, MEMORY,
+                             PREDICTOR, EXECUTION, ARBITER, SURVIVOR — quant modules, async, typed messages
+  execution/                 KEEP + impact/latency-jitter/funding/partial-fill models (Stage 7)
+  risk/                      KEEP + SURVIVOR authority + prop-firm adapter (Stages 6, 11)
+  backtesting/               KEEP + real-data replay, leakage guards, regime-split reports (Stage 10)
+  telegram_ui/               KEEP + full Part 14 command list + proxy-proof construction (F-01) (Stage 12)
+  state/                     NEW — model-state persistence (Stage 1/2): versioned JSON/SQLite, atomic writes
+  tests/                     REWRITE harness: cwd-independent, proxy-proof, unit + integration split (Stage 13)
+```
+
+**Keep:** event-driven core, paper executor discipline, confidence-gate philosophy, portfolio replay, backtesting toolbox, Telegram auth/confirmations.
+**Replace:** `market_data.py` (split), prediction engine internals (Platt bug, pooled heads), regime lifecycle.
+**Rewrite:** `main.py` supervision, data layer, agent layer, execution realism.
+
+### 6.2 Data layer given the 451 constraint
+- Binance Vision spot stays the primary live source (proven: 196 book + 48 trades / 20 s in the 28 Nov smoke test, per MEMORY.md).
+- **Stage 1 first task (do not run now): probe Bybit + OKX public WS/REST reachability from a GitHub Actions runner** — same method as `probe_binance.py` (REST ping + one WS message each, serialized). Outcomes decide the design:
+  - *Bybit/OKX reachable* → perps data layer on Bybit/OKX (funding, OI, liquidations, mark price), Binance spot as the price anchor; design the adapter interface exchange-agnostic from day one.
+  - *Neither reachable* → perps stay dead on Actions; v2 runs spot-only on runners and the full perps bot is explicitly a non-US VPS deployment (say so in the README); backtests then use downloaded historical perps data instead of live streams.
+- Design for graceful degradation regardless (MISSION constraint 3): every adapter reports health; the engine starts with any subset of feeds; missing perps features degrade to 0 with a logged warning, never a crash; `data_ok` becomes per-feed.
+- Raw persistence: keep gzip JSONL for now but decimate depth (top-5 @ 250 ms is enough for the OFI model) or move to a compact columnar format before the raw volume (~2–3 GB/day at full rate) makes replay impractical.
+
+### 6.3 Persistence design for learned state
+- One versioned directory `state/predator/models/` (committed back per run, like `paper.db`): `ofi_<sym>_<h>.npz` (weights, normalizer mean/m2/n, lr state), `platt_<h>_<model>_<side>.json` (a/b/version), `skill_<h>_<model>.json` (pair buffer, capped), `baseline_<h>.json` (counts), `regime_<sym>.json` (HMM + normalizer, via the existing `from_dict` — wire it up), `risk_state.json` (peak, max_dd, day-start equity + date, halt state).
+- Save on a schedule (every 15 min event time) + on graceful shutdown + on halt; load at startup with schema version check and fallback to fresh state (never crash on a corrupt file).
+- Atomic writes (tmp + rename); never commit raw market data.
+- Open orders: persist working orders too (id, side, qty, limit, expiry) so a relay can re-attach them instead of leaving a position unmanaged.
+
+### 6.4 Test strategy
+- Cwd-independent: all file access via `pathlib` relative to the test file or `tmp_path`; run the suite from repo root in CI.
+- Proxy-proof: bot-construction test with hostile `NO_PROXY`/`HTTP_PROXY` set (F-01 regression).
+- Split: `tests/unit/` (fast, <10 s: executor, portfolio, risk, features, Platt, gate math) vs. `tests/integration/` (synthetic backtests, walk-forward; keep ~70 s budget).
+- New coverage per stage: regime fit/step, Platt raw-input invariant, drawdown-across-restart (F-02), event-time daily halt (F-06), halt reset procedure (F-07), multi-horizon calibration, adapter contract tests (same normalized events from all exchanges), leakage guards (train/test embargo assertions that actually assert trades).
+- Never fabricate: every performance claim cites a run id / seed / command.
+
+### 6.5 Order of stages 1–13 (with dependencies spotted by this audit)
+1. **Stage 1 — Data layer.** FIRST: probe Bybit/OKX from a runner. Then adapters + feed supervisor + recorder/replay + clock/sequence discipline (F-13, F-14, F-17). **Blocks:** everything that needs perps data (Stages 2, 3, 7). Prerequisite: decide VPS-vs-runner for perps based on the probe.
+2. **Stage 2 — LPI engine.** Fix feature normalization (F-08), Hawkes MLE, refit regime off-loop (F-15), persist learned state (F-03) — persistence lands here, not later, because Stages 3–8 all depend on it. Validate forced-flow priors term by term (F-05).
+3. **Stage 3 — Prediction engine.** Fix Platt down bug (F-04); multi-horizon; per-horizon calibration monitoring; multiple-testing control (F-10); forced-model confidence (F-05). **Depends on:** Stage 2 persistence.
+4. **Stage 4 — Agents.** Module skeleton + message bus; RADAR/HUNTER/FLOW/LIQUIDITY/QUANT/MACRO/MEMORY/PREDICTOR/EXECUTION. Keep v1's decision path working behind the new interfaces — no big-bang cutover.
+5. **Stage 5 — Opportunity discovery + evaluation.** Opportunity objects (prob, expectancy, excursions, time-to-target, invalidation, costs, uncertainty).
+6. **Stage 6 — ARBITER + SURVIVOR.** SURVIVOR gets absolute veto + its own persisted state (F-02, F-07); halt reset procedure with Telegram confirmation + audit.
+7. **Stage 7 — Execution engine.** Impact, latency jitter, funding, queue position, partial-fill realism (F-09, F-12); prune order book. **Depends on:** Stage 1 (perps data for funding) for the funding leg.
+8. **Stage 8 — Paper trading.** Ledger, equity/drawdown, persisted risk state (F-02, F-06); engine-only degrade without Telegram (F-20).
+9. **Stage 9 — Learning from losses.** Error analysis + model monitoring + loss attribution; consumes the prediction log that already exists.
+10. **Stage 10 — Backtesting.** Real-data replay (Stage 1 recordings), regime-split reports, leakage/lookahead guards, fixed Sharpe (F-11). **Depends on:** Stage 1 recordings existing — start recording on day one of Stage 1 even before backtests are rewritten.
+11. **Stage 11 — Prop-firm adapter.** Configurable risk-rules adapter on top of SURVIVOR. **Depends on:** Stage 6.
+12. **Stage 12 — Telegram.** Full Part 14 command list; proxy-proof construction (F-01); audit-log rotation (F-18).
+13. **Stage 13 — Hardening + docs.** Cwd-independent suite (F-16), pinned deps (F-19), install/launch docs, architecture docs; final green run from repo root.
+
+### 6.6 Risks / open questions for the coordinator
+- If the Stage 1 probe shows Bybit **and** OKX also blocked from Actions runners, the perps bot cannot run on the free runner fleet — the honest answer is a non-US VPS (or a different relay host), not another proxy workaround.
+- The 90% win-rate objective (MISSION Part 1) is a research target, not a design parameter: no sizing or gate may be tuned to manufacture it (cf. deflated Sharpe, F-11).
+- The v1 live bot on `main` must keep running untouched throughout; v2 merges only after the Stage 13 green run.
+
+---
+
+## Appendix — measured numbers (all runs done 28 Nov 2026 on this VM)
+
+| Measurement | Value | How |
+|---|---|---|
+| Test suite (repo root, as specified) | 21 passed / 4 failed, 70.9 s | `python -m pytest predator/tests/ -q` |
+| Test suite (`predator/`, clean proxy env) | **25 passed / 0 failed, 69.0 s** | `env -u …_PROXY … python -m pytest tests/ -q` |
+| Secrets in repo | 0 matches | grep, see §2 |
+| HMM fit, 2,000×3, 40 EM iters | **0.83 s** (blocks event loop) | `RegimeDetector.fit` timed |
+| Regime warm-up | 2,000 × 5 s = **2.78 h** | constants in code |
+| Skill gate, h=300 | ≥900 resolved → **2.5 h + 300 s** | `significance()` arithmetic |
+| Drawdown across restart | 2.04% → **0.0%** (peak reset to initial) | replay on same DB |
+| `from_dict` callers | **0** (saved HMM never loaded) | grep |
+| Lines audited | 2,387 (incl. tests) | `wc -l` |
