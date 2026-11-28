@@ -20,7 +20,8 @@ from typing import Any
 # --- topic vocabulary -------------------------------------------------------
 TOPIC_SNAPSHOT = "market.snapshot"        # RADAR -> all: tick + book + feed health
 TOPIC_FEED_HEALTH = "market.feed_health"  # RADAR -> all: per-feed data_ok / staleness
-TOPIC_OPPORTUNITY = "opportunity.candidate"  # HUNTER -> ARBITER
+TOPIC_OPPORTUNITY = "opportunity.candidate"  # HUNTER -> ARBITER / EVALUATOR
+TOPIC_EVALUATED = "opportunity.evaluated"  # EVALUATOR -> ARBITER (Stage 5)
 TOPIC_FLOW = "flow.metrics"               # FLOW -> HUNTER / QUANT
 TOPIC_LIQUIDITY = "liquidity.state"       # LIQUIDITY -> HUNTER / ARBITER / EXECUTION
 TOPIC_FORECAST = "prediction.forecast"    # QUANT -> PREDICTOR / HUNTER
@@ -37,8 +38,8 @@ TOPIC_EQUITY = "account.equity"           # EXECUTION -> SURVIVOR / all
 TOPIC_RISK_HALT = "risk.halt"             # SURVIVOR -> all: trading halted / resumed
 
 KNOWN_TOPICS = frozenset({
-    TOPIC_SNAPSHOT, TOPIC_FEED_HEALTH, TOPIC_OPPORTUNITY, TOPIC_FLOW,
-    TOPIC_LIQUIDITY, TOPIC_FORECAST, TOPIC_CONSENSUS, TOPIC_MONITOR,
+    TOPIC_SNAPSHOT, TOPIC_FEED_HEALTH, TOPIC_OPPORTUNITY, TOPIC_EVALUATED,
+    TOPIC_FLOW, TOPIC_LIQUIDITY, TOPIC_FORECAST, TOPIC_CONSENSUS, TOPIC_MONITOR,
     TOPIC_REGIME, TOPIC_MACRO, TOPIC_MEMORY, TOPIC_DECISION, TOPIC_APPROVED,
     TOPIC_VETO, TOPIC_FILL, TOPIC_EQUITY, TOPIC_RISK_HALT,
 })

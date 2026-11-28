@@ -16,9 +16,11 @@ string resolving differently by cwd). The Stage 0 audit's §6.1 sketch
 said ``agents/``; this placement is the same module set, nested one level
 deeper for the import reason above.
 
-Agent inventory (11):
+Agent inventory (12):
 - RADAR       ``radar.py``          market snapshots + feed health
-- HUNTER      ``hunter.py``         opportunity candidates (2 detection types)
+- HUNTER      ``hunter.py``         opportunity candidates (14 detection types, Stage 5)
+- EVALUATOR   ``evaluator.py``      per-candidate evaluation (Stage 5)
+  (``evaluation.py`` = the pure evaluation logic it wraps)
 - FLOW        ``flow.py``           OFI / Hawkes excitation
 - LIQUIDITY   ``liquidity.py``      book depth / replenishment / concentration
 - QUANT       ``quant.py``          multi-horizon engine + monitors + regime
@@ -36,6 +38,9 @@ Framework: ``messages.py`` (AgentMessage + topic vocabulary),
 from .arbiter_agent import ArbiterAgent
 from .base import Agent
 from .bus import MessageBus
+from .detectors import DETECTION_TYPES, DETECTOR_SPECS, DetectorEngine
+from .evaluation import Evaluator, OutcomeStore, execution_cost_bps, reliability
+from .evaluator import EvaluatorAgent
 from .execution_agent import ExecutionAgent
 from .flow import FlowAgent
 from .hunter import HunterAgent
@@ -53,7 +58,10 @@ from .system import build_system
 
 __all__ = ["Agent", "MessageBus", "Orchestrator", "AgentMessage",
            "new_message", "TOPIC_APPROVED", "TOPIC_VETO",
-           "RadarAgent", "HunterAgent", "FlowAgent", "LiquidityAgent",
+           "RadarAgent", "HunterAgent", "EvaluatorAgent", "Evaluator",
+           "OutcomeStore", "DetectorEngine", "DETECTION_TYPES",
+           "DETECTOR_SPECS", "execution_cost_bps", "reliability",
+           "FlowAgent", "LiquidityAgent",
            "QuantAgent", "MacroAgent", "NoOpMacroProvider",
            "FileMacroProvider", "MacroProvider",
            "MemoryAgent", "MemoryStore", "PredictorAgent",

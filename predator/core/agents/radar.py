@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 
+from ..perps import PerpsFeed
 from ..types import Tick
 from .base import Agent
 from .messages import TOPIC_FEED_HEALTH, TOPIC_SNAPSHOT
@@ -40,6 +41,37 @@ class RadarAgent(Agent):
         self.stale_after_s = stale_after_s
         self.last_tick: Tick | None = None
         self.last_symbol: str | None = None
+        # Perps state (Stage 5): OKX funding / OI / liquidations / mark
+        # price feed the HUNTER perps detectors via the snapshot payload.
+        # Until an event of a kind has actually arrived, that kind is
+        # reported unavailable — never faked.
+        self.perps = PerpsFeed(symbols=symbols)
+        # Last mid per (symbol, exchange) — cross-exchange detection
+        # needs >= 2 venues live; one venue is a missing input.
+        self._venue_mids: dict[str, dict[str, float]] = {}
+
+    def _perps_payload(self, symbol: str, ts: float) -> dict:
+        """Perps summary for one symbol at ``ts``: z-scored features from
+        the OKX-sourced PerpsState + raw values + which kinds have ever
+        been seen (``available``)."""
+        st = self.perps.state(symbol)
+        if st is None:
+            return {"available": []}
+        feats = st.features(int(ts))
+        return {"funding_z": round(feats[0], 4), "oi_chg": round(feats[1], 4),
+                "liq_flow": round(feats[2], 4), "divergence": round(feats[3], 4),
+                "divergence_bps": (round(st.divergence_bps(), 2)
+                                   if st.divergence_bps() is not None else None),
+                "funding": st.last_funding, "oi": st.last_oi,
+                "liq_notional": st.liq_notional(ts),
+                "available": [k for k, seen in
+                              (("funding", st.seen["funding"]),
+                               ("oi", st.seen["oi"]),
+                               ("liq", st.seen["liq"]),
+                               ("mark", st.seen["mark"])) if seen]}
+
+    def _venues_payload(self, symbol: str) -> dict:
+        return dict(self._venue_mids.get(symbol, {}))
 
     # ------------------------------------------------------------ ingestion
     def ingest_tick(self, tick: Tick, symbol: str = "BTCUSDT") -> None:
@@ -60,6 +92,8 @@ class RadarAgent(Agent):
             "buy_vol": tick.buy_vol, "sell_vol": tick.sell_vol,
             "spread_bps": round(spread_bps, 3),
             "feed": self._feed_health(symbol, tick.ts),
+            "perps": self._perps_payload(symbol, tick.ts),
+            "venues": self._venues_payload(symbol),
         }, ts=float(tick.ts))
         self.emit(TOPIC_FEED_HEALTH, {"feeds": self.health_snapshot(tick.ts)},
                   ts=float(tick.ts))
@@ -68,7 +102,10 @@ class RadarAgent(Agent):
         """Stage 1 typed event (data.types Trade / BookUpdate / ...).
         BookUpdates become snapshots (book-first); other kinds update feed
         health and are counted, never dropped silently. Ticks built from a
-        BookUpdate carry zero aggressive volume (no trade info in a book)."""
+        BookUpdate carry zero aggressive volume (no trade info in a book).
+        Perps kinds (Funding / OpenInterest / Liquidation / MarkPrice)
+        update the PerpsFeed — they are the HUNTER perps detectors' only
+        input, and a kind with no event yet stays unavailable."""
         from data.types import BookUpdate, Trade
         symbol = getattr(event, "symbol", "UNKNOWN").upper()
         feed = self._feeds.setdefault(symbol, {"last_ts": None, "n_events": 0, "gaps": 0})
@@ -76,7 +113,13 @@ class RadarAgent(Agent):
         if feed["last_ts"] is not None and event.ts < feed["last_ts"]:
             feed["gaps"] += 1
         feed["last_ts"] = event.ts
+        # Perps routing (also for BookUpdate: the spot-mid leg of the
+        # divergence feature comes from a real book, never the index).
+        self.perps.on_event(event)
         if isinstance(event, BookUpdate):
+            if event.bids and event.asks:
+                mid = 0.5 * (event.bids[0][0] + event.asks[0][0])
+                self._venue_mids.setdefault(symbol, {})[event.exchange] = mid
             tick = Tick(ts=int(event.ts),
                         bids=tuple((float(p), float(q)) for p, q in event.bids),
                         asks=tuple((float(p), float(q)) for p, q in event.asks),

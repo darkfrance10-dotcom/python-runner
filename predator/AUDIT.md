@@ -868,3 +868,175 @@ consensus -> BUY -> approved -> fill). **Full suite: 105 passed from
 the repo root (99.38 s) AND 105 passed from inside ``predator/``
 (100.63 s)** — ``/tmp/pred-stage3-venv`` (pytest 9.2.0), 28 Nov 2026.
 Breakdown: 87 Stage 1–3 tests + 18 new Stage 4 tests. No regressions.
+
+## 11. Stage 5 — Opportunity discovery + evaluation (Part 5) (28 Nov 2026)
+
+All numbers below are SYNTHETIC (no real recorded data exists yet — the
+first recording run is Stage 8; every keep must be re-confirmed on real
+data in Stage 10). The detection evidence is measured on planted
+scenarios, not claimed from the code.
+
+### 11.1 Detection layer — the full Part 5 taxonomy (14 types)
+
+``core/agents/detectors.py`` (``DetectorEngine``, pure — no bus, no I/O;
+HUNTER is a thin wrapper). Every detector states its definition,
+thresholds, inputs and missing-input behaviour in ``DETECTOR_SPECS``;
+``DetectorEngine.status(symbol)`` reports per-type availability, so a
+detector that cannot run is listed as unavailable with the reason,
+never silently skipped. Detectors run only on typed Stage 1 events /
+RADAR snapshots / FLOW + LIQUIDITY outputs via the bus.
+
+Per-detector evidence (``/tmp/measure_stage5.py``, 20 randomized trials
+per detector per arm: planted scenario vs noise/control scenario, quiet
+deterministic baseline with per-trial jitter; the same scenarios are
+the committed tests in ``test_opportunity_stage5.py``):
+
+| detection type | planted-fire | noise FP | decision |
+|---|---|---|---|
+| liquidity_imbalance | 20/20 | 0/20 | KEEP |
+| absorption | 20/20 | 0/20 | KEEP |
+| aggressive_flow_acceleration | 20/20 | 0/20 | KEEP |
+| liquidation_cascade | 20/20 | 0/20 | KEEP |
+| unusual_oi_change | 20/20 | 0/20 | KEEP |
+| funding_dislocation | 20/20 | 0/20 | KEEP |
+| spot_perp_divergence | 20/20 | 0/20 | KEEP |
+| cross_exchange_inefficiency | 20/20 | 0/20 | KEEP |
+| volatility_transition | 20/20 | 0/20 | KEEP |
+| order_book_anomaly | 20/20 | 0/20 | KEEP |
+| statistical_deviation | 20/20 | 0/20 | KEEP |
+| momentum_exhaustion | 20/20 | 0/20 | KEEP |
+| short_term_dislocation | 20/20 | 0/20 | KEEP |
+| emerging_regime_change | 20/20 | 0/20 | KEEP |
+
+KEEP here means "the detector fires on its planted signature and stays
+silent on the paired control, on synthetic data" — it is NOT evidence
+of a real-market edge. No detector is claimed predictive of real
+prices; that is Stage 10 work on real recordings. One real bug was
+found by the measurement run and fixed: the divergence detector chose
+its direction from the z-score even when the raw-bps leg was the one
+that fired (a -25 bps divergence with z +0.5 was hinted UP); the
+direction now follows the leg that fired.
+
+Detectors marked UNAVAILABLE (by input, not by choice) — each is
+reported by ``status()`` with the reason, and the system keeps running
+without them (proven by ``test_missing_input_degradation_system_keeps_running``):
+
+| detector | why unavailable until its input arrives |
+|---|---|
+| liquidation_cascade | No liquidation event ever seen. OKX is the only liquidation source (Stage 1 probe: Bybit has no liquidation WS topic for linear contracts). |
+| unusual_oi_change | No OI observation ever seen. OKX only (Bybit OI has no public WS topic; its REST is 403'd from US runners). |
+| funding_dislocation | No funding observation ever seen. OKX only. |
+| spot_perp_divergence | No mark price ever seen. OKX only (spot leg from the Vision book). |
+| cross_exchange_inefficiency | Fewer than 2 venues live with a book. One venue is a missing input, not an inefficiency. |
+| emerging_regime_change | No regime state ever seen. |
+| volatility_transition / statistical_deviation / short_term_dislocation | Not "ready" until 80 / 60 / 30 ticks of history exist (stated in status). |
+
+RADAR now carries the perps summary (OKX funding/OI/liquidation/mark
+z-scores + raw values + which kinds have been seen) and the per-venue
+mid map in every snapshot payload, so HUNTER's perps and
+cross-exchange detectors consume typed data, not a side channel
+(``core/agents/radar.py``; proven by
+``test_radar_carries_perps_and_venues_to_snapshots``: a snapshot after
+OKX funding + OI + liquidation + mark and OKX/Bybit books carries
+``available == {funding, oi, liq, mark}`` and both venues, with the
+long-liquidation notional of that second at -1000 USD).
+
+LIQUIDITY true cancel tracking (Stage 4 deferral) — CLOSED AS A
+LIMITATION, not as a feature: the Stage 1 typed events carry L2 book
+updates, NOT individual order add/cancel messages, and no public
+OKX/Bybit WS topic exposes per-order add/cancel events for these
+instruments. A true per-order cancel count is therefore NOT measurable
+from the available data. The honest approximation is the
+``depth_delta_proxy`` / ``cancel_proxy`` (net depth change minus traded
+volume, labelled a proxy everywhere it appears — LIQUIDITY now emits
+``cancel_proxy`` alongside ``depth_delta_proxy``), and
+``order_book_anomaly`` uses it as one of three anomaly legs (spread /
+top-share / cancel proxy). No number in the system pretends to be a
+measured cancel count.
+
+### 11.2 Evaluation layer — separate from detection
+
+New 12th agent EVALUATOR (``core/agents/evaluator.py``) on the new
+topic ``opportunity.evaluated``; the pure logic is
+``core/agents/evaluation.py`` (``Evaluator`` / ``OutcomeStore`` /
+``reliability`` / ``execution_cost_bps``). ARBITER consumes evaluated
+candidates and re-decides when one lands on a tick it already has a
+consensus for; the evaluation gate (calibrated p < 0.55, or expected
+net return < 1 bp) downgrades a BUY/SELL to WAIT — it never creates a
+trade the v0 edge did not already support, and with no evaluation the
+v0 path is unchanged (Stage 4 arbiter tests pass unmodified).
+
+Per-candidate fields (all measured, none assumed):
+
+- **Directional probability**: the PREDICTOR consensus calibrated
+  ``p_up`` (Stage 3), oriented to the candidate's hint — 0.9 for an UP
+  candidate at p_up 0.9, 0.1 for a DOWN candidate at the same consensus.
+  No tradeable consensus -> ``p_direction`` is ``None`` with the reason
+  (never an invented 0.5). The raw detection score is explicitly NOT a
+  probability (the strong-candidate test asserts p == 0.9 while the raw
+  score is 0.8).
+- **Expected return**: ``p*TP - (1-p)*SL - costs``; worked example in
+  the test: p 0.9, TP 40, SL 25, cost 10.0 bps -> **+23.5 bps**;
+  risk/reward TP/SL = **1.6**.
+- **Execution costs**: round-trip taker fees (2 x 0.04% = 8 bps) + the
+  walk-the-book slippage of the execution model (``walk_book``) for the
+  evaluated size vs mid — verified against the model: 0.5 @ 100.01 vs
+  mid 100.00 -> 1 bp one way, cost **10.0 bps**. The slippage leg
+  subsumes crossing the spread, so the spread is NOT added on top; with
+  no book the fallback is fees + spread, flagged "missing".
+- **MAE / MFE / time-to-target / invalidation probability**: from
+  MEASURED outcomes only (``OutcomeStore`` — resolved from later prices;
+  MAE = worst adverse bps, MFE = best favorable bps, time-to-target in
+  ticks, invalidation = stop level hit). Verified on known synthetic
+  paths: +30 bps MFE / -20 bps MAE maturing at 30 ticks with no target
+  hit; target hit at tick 12 resolves with ``time_to_target == 12``;
+  stop hit resolves immediately with ``invalidated == True``. The
+  summary quotes empirical means ONLY at >= 20 resolved outcomes
+  (20-outcome synthetic store: MAE 10.0, MFE 20.0, invalidation 0.0);
+  below that every excursion field is ``None`` with
+  ``insufficient_history: True`` — the honest state of this system,
+  which has no real recorded outcomes yet. Nothing is invented from an
+  assumed distribution.
+- **Model uncertainty**: disagreement across horizons (max-min p_up),
+  the prediction's CI half-width, and the chosen head's monitor trust
+  verdict.
+- **Calibration**: the evaluator owns a Stage 3 Platt calibrator trained
+  ONLY on raw consensus probabilities stored at candidate time with
+  their matured labels (``record_outcome``; the agent feeds it from
+  resolved ``OutcomeStore`` records). Calibration-curve check on
+  synthetic scenarios with known base rates (stated p in {0.6, 0.7, 0.8,
+  0.9}, 500 outcomes each at exactly those rates, seed 11, n = 2000):
+  **max bucket deviation 0.013** (buckets [0.6, 0.8): stated 0.65 vs
+  observed 0.639; [0.8, 1.0): stated 0.85 vs observed 0.863),
+  **Brier skill vs a 0.5 baseline +0.312**. After feeding the same 2000
+  outcomes, the Platt recalibrator is at version 8 (a = 1.131,
+  b = -0.128) and maps 0.7 -> 0.6964 — i.e. it leaves an already
+  calibrated input essentially alone, as it should.
+
+### 11.3 End-to-end (SYNTHETIC)
+
+Planted one-sided book (imbalance 0.8) at ts=70 with a tradeable
+consensus p_up 0.9 for the same tick: RADAR -> HUNTER candidate
+(``liquidity_imbalance``, UP) -> EVALUATOR (p_direction 0.9,
+expected return > 0, ``insufficient_history`` honestly reported) ->
+ARBITER BUY (reasons cite the evaluation) -> SURVIVOR approves ->
+EXECUTION fill on the next tick's book. Noise run (flat, balanced,
+p_up 0.52): no candidate, ARBITER WAIT, no fill. Veto run (same
+planted edge, SURVIVOR latched on max drawdown): ARBITER BUY, veto
+emitted, zero approvals, zero fills — SURVIVOR still cannot be
+bypassed after the Stage 5 wiring.
+
+### 11.4 Stage 5 test evidence
+
+New ``predator/tests/test_opportunity_stage5.py`` (27 tests: all 14
+detection types planted + noise, availability/missing-input
+degradation, RADAR perps/venues payload, cancel-proxy labelling,
+cost vs walk-book, evaluation arithmetic incl. the DOWN and
+no-consensus cases, OutcomeStore MAE/MFE/time-to-target/invalidation,
+20-outcome summary gating, calibration curve + Platt path, 3
+end-to-end tests). One Stage 4 test was updated, not weakened: the
+agent-conformance test now expects 12 agents (EVALUATOR joined).
+**Full suite: 132 passed from the repo root (99.11 s) AND 132 passed
+from inside ``predator/`` (99.83 s)** — ``/tmp/pred-stage3-venv``
+(pytest 9.2.0), 28 Nov 2026. Breakdown: 105 Stage 1–4 + 27 new
+Stage 5. No regressions.

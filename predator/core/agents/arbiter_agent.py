@@ -25,8 +25,9 @@ from __future__ import annotations
 from ..arbiter import decide as decide_v0
 from ..config import Config
 from .base import Agent
-from .messages import (TOPIC_CONSENSUS, TOPIC_DECISION, TOPIC_LIQUIDITY,
-                       TOPIC_MACRO, TOPIC_MEMORY, TOPIC_OPPORTUNITY)
+from .messages import (TOPIC_CONSENSUS, TOPIC_DECISION, TOPIC_EVALUATED,
+                       TOPIC_LIQUIDITY, TOPIC_MACRO, TOPIC_MEMORY,
+                       TOPIC_OPPORTUNITY)
 
 TP_BPS = 40.0
 SL_BPS = 25.0
@@ -35,7 +36,7 @@ SL_BPS = 25.0
 class ArbiterAgent(Agent):
     name = "arbiter"
     topics = (TOPIC_CONSENSUS, TOPIC_OPPORTUNITY, TOPIC_LIQUIDITY,
-              TOPIC_MACRO, TOPIC_MEMORY)
+              TOPIC_MACRO, TOPIC_MEMORY, TOPIC_EVALUATED)
 
     def __init__(self, bus=None, cfg: Config | None = None,
                  tp_bps: float = TP_BPS, sl_bps: float = SL_BPS, timeout_s: float = 5.0):
@@ -44,6 +45,7 @@ class ArbiterAgent(Agent):
         self.tp_bps, self.sl_bps = tp_bps, sl_bps
         self._consensus: dict | None = None
         self._opportunities: list[dict] = []
+        self._evaluations: dict = {}  # (symbol, ts, detection_type) -> evaluated
         self._spread_bps: float = 2.0
         self._mid: float = 0.0
         self._macro: dict | None = None
@@ -67,6 +69,15 @@ class ArbiterAgent(Agent):
             self._macro = p
         elif msg.topic == TOPIC_MEMORY:
             self._memory = p
+        elif msg.topic == TOPIC_EVALUATED:
+            # Stage 5: an evaluation for a tick we already have a
+            # consensus for re-runs the decision with the evaluated
+            # probability / expected return (the consensus path below
+            # also consults evaluations stored for its own ts).
+            key = (p.get("symbol"), p.get("ts"), p.get("detection_type"))
+            self._evaluations[key] = p
+            if self._consensus and self._consensus.get("ts") == p.get("ts"):
+                self._decide(msg)
 
     # ------------------------------------------------------------ decision
     def _decide(self, msg) -> None:
@@ -109,6 +120,42 @@ class ArbiterAgent(Agent):
                            f"cost={cost_bps:.1f} bps)")
             self._emit("WAIT", ts, p_up, edge, reasons, msg)
             return
+
+        # Stage 5 evaluation gate: when an EVALUATOR evaluation exists
+        # for this tick, its calibrated probability / expected return is
+        # the binding edge — the raw v0 edge above is only the fallback
+        # when no evaluation has arrived yet. An evaluation that says
+        # the net expectancy is below the minimum, or the calibrated
+        # probability is below the 0.55 threshold, turns a BUY/SELL
+        # into a WAIT (not a REJECT: the setup may re-qualify).
+        for (sym, ets, dtype), ev in self._evaluations.items():
+            if ets != ts or sym != (self._consensus or {}).get("symbol"):
+                continue
+            p_dir = ev.get("p_direction")
+            exp_ret = ev.get("expected_return_bps")
+            if p_dir is None:
+                reasons.append(f"evaluation {dtype}: not evaluable "
+                               f"({ev.get('p_reason')})")
+                continue
+            want_up = act == "BUY"
+            agrees = (p_dir >= 0.55) if want_up else (p_dir >= 0.55)
+            # p_direction is already oriented to the candidate's hint;
+            # it supports the trade only when the hint agrees with act.
+            hint_up = ev.get("direction_hint") == "UP"
+            if hint_up != want_up:
+                continue
+            if not agrees:
+                reasons.append(f"evaluation {dtype}: calibrated p={p_dir:.3f} "
+                               f"< 0.55, no edge")
+                self._emit("WAIT", ts, p_up, edge, reasons, msg)
+                return
+            if exp_ret is not None and exp_ret < self.cfg.min_edge_bps:
+                reasons.append(f"evaluation {dtype}: expected return "
+                               f"{exp_ret:.1f} bps < {self.cfg.min_edge_bps} bps")
+                self._emit("WAIT", ts, p_up, edge, reasons, msg)
+                return
+            reasons.append(f"evaluation {dtype}: calibrated p={p_dir:.3f}, "
+                           f"expected {exp_ret} bps, cost {ev.get('cost_bps')} bps")
 
         # Memory contradiction veto (strong only, with enough neighbours).
         mem = self._memory

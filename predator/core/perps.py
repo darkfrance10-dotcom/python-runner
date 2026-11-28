@@ -159,6 +159,18 @@ class PerpsState:
         self._cache_ts, self._cache_vec = ts, list(vec)
         return list(vec)
 
+    def liq_notional(self, ts):
+        """Signed liquidation notional (USD) in second ``ts`` (long liq
+        negative, short liq positive); 0.0 when none."""
+        return float(self._liq_buckets.get(int(ts), 0.0))
+
+    def divergence_bps(self):
+        """(mark - spot mid) / spot mid in bps, or None when either leg
+        is missing."""
+        if self.last_mark is not None and self.last_spot_mid:
+            return (self.last_mark - self.last_spot_mid) / self.last_spot_mid * 1e4
+        return None
+
     # ------------------------------------------------------------ persistence
     def state_dict(self):
         # Liquidation buckets are persisted (pruned to the last 3600 s):

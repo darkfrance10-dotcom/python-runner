@@ -6,6 +6,8 @@ Stage 8 runtime build the same system instead of each hand-rolling one:
     RADAR -> FLOW / LIQUIDITY / QUANT / MACRO / MEMORY
     FLOW + LIQUIDITY + QUANT -> HUNTER
     QUANT -> PREDICTOR -> ARBITER <- HUNTER / MACRO / MEMORY / LIQUIDITY
+    HUNTER -> EVALUATOR -> ARBITER (Stage 5: evaluated candidates gate
+    the decision when one exists for the tick)
     ARBITER -> SURVIVOR -> EXECUTION -> (fills / equity back to SURVIVOR)
 
 Registration order is the pump's delivery order within a round; the
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 from .arbiter_agent import ArbiterAgent
 from .bus import MessageBus
+from .evaluator import EvaluatorAgent
 from .execution_agent import ExecutionAgent
 from .flow import FlowAgent
 from .hunter import HunterAgent
@@ -50,6 +53,7 @@ def build_system(bus: MessageBus | None = None, store=None,
                    timeout_s=agent_timeout_s),
         MemoryAgent(db_path=memory_db, timeout_s=agent_timeout_s),
         HunterAgent(timeout_s=agent_timeout_s),
+        EvaluatorAgent(timeout_s=agent_timeout_s),
         PredictorAgent(timeout_s=agent_timeout_s),
         ArbiterAgent(timeout_s=agent_timeout_s),
         SurvivorAgent(store=store, timeout_s=agent_timeout_s),

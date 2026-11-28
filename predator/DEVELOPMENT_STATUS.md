@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~18:00 CET — Stage 4 DONE (11 agents + framework + veto proof).
+Last update: 28 Nov 2026 ~18:30 CET — Stage 5 DONE (full Part 5 taxonomy + evaluation layer, 132/132 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -490,13 +490,122 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
   (directional probability, expectancy, excursions, time-to-target,
   invalidation probability, costs, uncertainty) on top of these messages.
 
+## Stage 5 — Opportunity discovery + evaluation (Part 5) — DONE (28 Nov 2026)
+
+### 5a. Detection layer — full Part 5 taxonomy — DONE
+- `predator/core/agents/detectors.py`: `DetectorEngine` (pure, no bus/IO)
+  with all 14 Part 5 types — liquidity imbalances, absorption, aggressive
+  flow acceleration, liquidation cascades, unusual OI changes, funding
+  dislocations, spot/perp divergences, cross-exchange inefficiencies,
+  volatility transitions, order-book anomalies, statistical deviations,
+  momentum exhaustion, short-term dislocations, emerging regime changes.
+  Each detector states definition + thresholds + inputs in `DETECTOR_SPECS`;
+  `status(symbol)` reports per-type availability with the reason.
+- HUNTER rewritten as a thin bus wrapper around the engine (Stage 4's two
+  types still fire identically; 10-tick cooldown per type/symbol so a
+  persistent condition emits one candidate, not one per tick).
+- RADAR now carries the perps summary (OKX funding/OI/liquidation/mark
+  z-scores + raws + which kinds have been seen) and the per-venue mid map
+  in every snapshot payload; perps events route through `PerpsFeed`
+  (`PerpsState.liq_notional()` / `divergence_bps()` added).
+- Evidence (SYNTHETIC, `/tmp/measure_stage5.py`, 20 randomized trials per
+  detector per arm): **every detector planted 20/20, noise 0/20** — see
+  `predator/AUDIT.md` §11.1. KEEP = "fires on its planted signature, silent
+  on the paired control, on synthetic data" — NOT evidence of a real-market
+  edge (Stage 10 re-test on real recordings).
+- One real bug found by the measurement run and fixed: the divergence
+  detector picked its direction from the z-score even when the raw-bps leg
+  fired (a −25 bps divergence with z +0.5 was hinted UP); direction now
+  follows the leg that fired.
+- Detectors unavailable by input (listed by `status()`, system keeps
+  running): liquidation cascade / OI / funding / divergence until the first
+  OKX event of that kind (Bybit has no liquidation WS topic for linear
+  contracts; Bybit OI has no public WS topic and its REST is 403'd);
+  cross-exchange until ≥2 venues live; regime change until a regime state
+  arrives; vol/stat-dev/dislocation until 80/60/30 ticks of history.
+- **LIQUIDITY true cancel tracking — CLOSED AS A LIMITATION:** Stage 1
+  typed events carry L2 book updates, NOT individual order add/cancel
+  messages, and no public OKX/Bybit WS topic exposes per-order add/cancel
+  events. A true per-order cancel count is NOT measurable from the
+  available data. The honest approximation is `depth_delta_proxy` /
+  `cancel_proxy` (net depth change minus traded volume — LIQUIDITY now
+  emits `cancel_proxy`; labelled a proxy everywhere), used by
+  `order_book_anomaly` as one of three legs. No number pretends to be a
+  measured cancel count.
+
+### 5b. Evaluation layer — DONE
+- 12th agent EVALUATOR (`predator/core/agents/evaluator.py`, topic
+  `opportunity.evaluated`); pure logic in `predator/core/agents/evaluation.py`
+  (`Evaluator` / `OutcomeStore` / `reliability` / `execution_cost_bps`).
+  ARBITER consumes evaluated candidates and re-decides when one lands on a
+  tick it has a consensus for; the evaluation gate (calibrated p < 0.55 or
+  expected net return < 1 bp) downgrades BUY/SELL to WAIT, never creates a
+  trade the v0 edge did not support; with no evaluation the v0 path is
+  unchanged.
+- Directional probability = PREDICTOR consensus calibrated p_up, oriented
+  to the hint (0.9 UP / 0.1 DOWN at p_up 0.9); no tradeable consensus →
+  `None` + reason, never an invented 0.5. Raw detection score is never a
+  probability (test asserts p == 0.9 while raw score is 0.8).
+- Expected return `p*TP − (1−p)*SL − costs`: worked example p 0.9, TP 40,
+  SL 25, cost 10.0 bps → **+23.5 bps**; risk/reward 1.6. Costs = round-trip
+  taker fees (8 bps) + walk-the-book slippage vs the execution model
+  (verified: 0.5 @ 100.01 vs mid 100.00 → cost 10.0 bps); no-book fallback
+  is fees + spread, flagged.
+- MAE/MFE/time-to-target/invalidation from MEASURED outcomes only
+  (`OutcomeStore`, resolved from later prices; verified on known synthetic
+  paths incl. target hit at tick 12 and stop-hit invalidation). Summary
+  quotes empirical means only at ≥20 resolved outcomes; below that every
+  excursion field is `None` with `insufficient_history: True` — the honest
+  state of the system, which has no real recorded outcomes yet.
+- Calibration (SYNTHETIC, known base rates, seed 11, n=2000, stated p in
+  {0.6,0.7,0.8,0.9}): **max bucket deviation 0.013**, Brier skill vs 0.5
+  baseline **+0.312**; Platt recalibrator after the same 2000 outcomes is
+  at version 8 (a=1.131, b=−0.128) and maps 0.7 → 0.6964. See AUDIT.md §11.2.
+
+### 5c. Tests — DONE
+- New `predator/tests/test_opportunity_stage5.py`: 27 tests — all 14
+  detection types planted + noise, availability/missing-input degradation,
+  RADAR perps/venues payload, cancel-proxy labelling, cost vs walk-book,
+  evaluation arithmetic (UP/DOWN/no-consensus), OutcomeStore MAE/MFE/
+  time-to-target/invalidation, 20-outcome summary gating, calibration
+  curve + Platt path, 3 end-to-end tests (planted edge → BUY → fill;
+  noise → WAIT; planted edge + SURVIVOR halt → veto, zero fills).
+- One Stage 4 test updated, not weakened: the agent-conformance test now
+  expects 12 agents (EVALUATOR joined).
+- Full suite: **132 passed from the repo root (99.11 s) AND 132 passed
+  from inside `predator/` (99.83 s)** — `/tmp/pred-stage3-venv`
+  (pytest 9.2.0), 28 Nov 2026. Breakdown: 105 Stage 1–4 + 27 new Stage 5.
+  No regressions.
+
+### Stage 5 — what remains / deferred
+- No detector is proven predictive of real prices — all 14 keeps are
+  synthetic-signature keeps. Real-market validation (fire rates, false
+  positives, and whether any detection type actually precedes a move) is
+  Stage 10 work on real recordings, which do not exist yet.
+- MAE/MFE/time-to-target/invalidation are `insufficient_history` until
+  ≥20 resolved outcomes accumulate — the evaluator will quote empirical
+  values only once the Stage 8 paper runtime has produced them.
+- The Platt recalibrator for candidates is fitted (v8 on synthetic
+  outcomes in the test) but the production evaluator starts unfitted
+  (version 0, identity) until real candidate outcomes accumulate.
+- True per-order cancel tracking remains impossible from the available
+  public feeds (see 5a limitation) — the only honest upgrade would be a
+  venue feed that exposes individual order events, which no public
+  OKX/Bybit WS topic does for these instruments.
+
+### Stage 6 prerequisites (now satisfied)
+- HUNTER emits the full Part 5 taxonomy; EVALUATOR evaluates every
+  candidate on the bus; ARBITER gates on evaluated probability/return.
+- SURVIVOR veto re-proven end to end after the Stage 5 wiring (planted
+  edge + halted SURVIVOR → veto, zero approvals, zero fills).
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
 2. **LPI engine (Part 3)** — DONE (28 Nov 2026, see above — Claude core integrated + warm-up, calibration, persistence, live-feed wiring, 2 experimental models with OOS evidence; HMM / forced-flow / multi-horizon deferred to Stage 3).
 3. **Prediction engine (Part 7)** — DONE (28 Nov 2026, see above — multi-horizon LPI, calibration monitoring, HMM regime, forced-flow replaced by a learned prior, perps features rejected on OOS evidence).
 4. **Agents (Part 4)** — DONE (28 Nov 2026, see above — 11 quant-module agents, typed message bus, orchestrator with per-agent timeouts, SURVIVOR absolute veto with persisted risk state (F-02 closed), MACRO NoOp/file providers, MEMORY SQLite recall).
-5. **Opportunity discovery + evaluation (Part 5)** — detection layer + evaluation layer (prob, expectancy, excursions, costs, uncertainty).
+5. **Opportunity discovery + evaluation (Part 5)** — DONE (28 Nov 2026, see above — 14 detection types + EVALUATOR agent + calibrated evaluation; LIQUIDITY true cancel tracking closed as a limitation, proxy only).
 6. **ARBITER + SURVIVOR (Part 8)** — BUY/SELL/WAIT/REJECT; SURVIVOR veto absolute, never bypassed.
 7. **Execution engine (Part 9)** — realistic paper fills: queue, partial fills, slippage, impact, latency, funding.
 8. **Paper trading (Part 10)** — PAPER only, ledger, equity/drawdown; state persisted across 6 h relays.

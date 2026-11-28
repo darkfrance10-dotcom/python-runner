@@ -12,6 +12,11 @@ liquidity concentrations. Emits ``liquidity.state`` per tick:
   the aggressive volume that traded (a proxy for adds minus cancels —
   the book alone cannot separate an add from a cancel that never printed,
   so this is labeled a proxy, not a measured cancel count).
+- ``cancel_proxy``: max(0, -depth_delta) — the vanished-depth leg of the
+  proxy above. TRUE per-order cancel counts are NOT available: Stage 1
+  typed events carry L2 book updates, not individual order add/cancel
+  messages (no public OKX/Bybit WS topic exposes them) — Stage 5 records
+  this as a limitation and uses the proxy, labelled as such.
 - ``replenishment``: depth added on the bid (ask) side after a trade ate
   into it — positive when the book refills.
 
@@ -64,6 +69,7 @@ class LiquidityAgent(Agent):
                  "top_bid_share": round(top_bid_share, 4),
                  "top_ask_share": round(top_ask_share, 4),
                  "depth_delta_proxy": round(depth_delta, 4),
+                 "cancel_proxy": round(max(0.0, -depth_delta), 4),
                  "replenishment": round(replenishment, 4)}
         self._prev[symbol] = {"total_depth": tot, "bid_depth": bid_depth,
                               "ask_depth": ask_depth}
