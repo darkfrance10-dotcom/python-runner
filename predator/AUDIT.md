@@ -309,3 +309,164 @@ as a control (known good).
 | Drawdown across restart | 2.04% → **0.0%** (peak reset to initial) | replay on same DB |
 | `from_dict` callers | **0** (saved HMM never loaded) | grep |
 | Lines audited | 2,387 (incl. tests) | `wc -l` |
+
+---
+
+## 8. Stage 2 — Claude core integration + LPI v1 (28 Nov 2026)
+
+### 8.1 The delivery and its independent verification
+
+Zod's agent (Claude) delivered a fresh minimal core (LPI v0, online logit,
+Arbiter v0, Survivor, paper execution, backtest, synthetic replay) as
+`incoming/stage1-claude/`, committed as `2d5cfe0` ("unverified merge,
+integration pending"). The directory is kept FROZEN as the delivery
+snapshot; the integrated copy is `predator/core/`. The parent's
+verification was re-run independently in a clean venv (NOT taken on trust)
+and reproduced EXACTLY:
+
+| Check | Result |
+|---|---|
+| Delivery tests | **7/7 pass, 0.05 s** |
+| `run_paper.py` train (seed 1, 40k ticks) | 5 trades, win 0.20, net **−$22.29** |
+| `run_paper.py` test frozen (seed 2) | 2614 trades, win 0.756, PF 2.95, net **+$9302.87** |
+| `run_paper.py` control (signal=0) | 7 trades, win 0.14, net **−$32.16** |
+| Secrets grep | clean (only `os.environ.get("TELEGRAM_BOT_TOKEN")`) |
+| Network/subprocess/eval code | none; stdlib-only imports |
+
+The test +$9302.87 is compounding at 3x leverage on a PLANTED edge in
+synthetic data — plumbing proof only, nothing about real markets. The
+control (near-zero trades on noise) is the most meaningful result.
+
+### 8.2 Layout decision (the shadowing trap)
+
+The delivery is a package named `predator/` while v1 has flat modules in
+`predator/` (incl. flat `predator/config.py`) and no `__init__.py` at the
+v1-tree root. Placing it at `predator/predator/` would make
+`from predator.config import Config` resolve to the OLD flat v1 `config.py`
+from the repo root but to the new package from inside `predator/` — the
+same import string returning a different module depending on cwd. (From
+the repo root, `predator/` is a namespace package; from inside it, the
+`predator/` dir on `sys.path` makes `import predator` resolve to the
+sub-package.) **Decision: the integrated core is `predator/core/`
+(package `core`).** The delivery's internal relative imports work
+unchanged under any package name; v1 flat modules are untouched; the
+`incoming/` snapshot stays frozen as provenance. `run_paper.py` →
+`predator/run_core_paper.py`; tests → `predator/tests/test_claude_core.py`
+(v1 already owns `test_core.py`). Full suite after integration: **53
+passed** (46 pre-existing + 7 ported).
+
+### 8.3 What was fixed (measured, with the mechanism)
+
+**Warm-up (the "5 trades" problem) — root cause measured.** The model
+learns fast: first p≥0.55 at tick 61, p range 0.08–0.88 by tick 500. The
+train run died because the Survivor daily-loss latch fired at tick 127
+(equity $969.96 < 3% limit) and the v0 backtest never simulated a new day,
+so the halt stayed latched for the remaining 39,873 ticks. Fixes:
+warm-up gate (`LPI.warmed_up`, 500 matured labels; backtest observes
+only until it opens), LR schedule 0.10 → 0.02 (tau 300),
+`Survivor.new_day` clears daily-loss halts (max-drawdown stays latched),
+backtest day rollover (`day_ticks=20000`), and a `Survivor.check`
+reason-priority fix (max drawdown dominates and is never downgraded to
+"daily loss" — v0 overwrote the reason, so a combined halt could be
+cleared at the day boundary; found by the Stage 2 test). Result
+(synthetic): train 5 trades/−$22.29 → **2656 trades/+$8838.92**, first
+trade at ts 542 (gate); test frozen 2594 trades/+$9505.43; control 35
+trades/−$64.84.
+
+**Calibration (F-04) — fixed without repeating the v1 bug.** New
+`core/calibration.py`: Platt scaling trained ONLY on raw outputs — the
+pending queue stores `raw_p` at forecast time, buffer entries are
+version-stamped, refit on the first 70% / accept only on held-out 30%
+log-loss improvement. Two latent bugs found while porting: (a) the refit
+trigger used `len(buf) % 100` — once the capped deque fills, refit runs
+on EVERY label (ablation >120 s → ~26 s after fixing to a monotonic
+counter; **v1's `Platt.add` has the same bug** — recorded here, not fixed
+in v1 files); (b) frozen models kept training their calibrator on test
+labels — frozen now means frozen everywhere (the first ablation run
+scored the control as `None` because stale pending entries from the
+previous stream never matured — the harness now clears pending per
+phase; also recorded as a harness bug found by the debug run).
+
+**Persistence (F-03) — proven by test.** `core/persistence.py` via the
+Stage 1 state store (`core_lpi_<name>`, v1 JSON): logit, EWZ normalizers,
+Platt incl. raw buffer, Hawkes/CUSUM state, `n_learned`, rolling
+mids/flows windows. Save periodically + on shutdown; load on startup.
+Round-trip test: train → save → fresh LPI → load → identical predictions
+on the same continuation ticks (exact equality). The test caught a real
+gap first (rolling windows were missing from the state) — fixed before
+green. Pending queue + `resolved` deque are transient by design.
+
+**EWZ scale-relative init (F-08 family).** `EWZ` used to start at v=1.0
+absolute, which distorts early z-scores differently per notional scale
+(measured: BTC-scale vs ETH-scale predictions differed by up to 1e-4
+for the first ~100 ticks, because `v_a − 400·v_b` decays only as
+(1−a)^n). The first observation now sets the mean/variance scale;
+cross-scale predictions now agree to ~6e-12 (test bound 1e-9).
+
+**Live-feed wiring.** `core/live_feed.py` converts Stage 1 typed events
+to per-second core Ticks (perps book preferred, Vision spot fallback;
+trades → USD-notional 1s buckets; Funding/OI/Liquidation/Kline counted
+in `ignored_by_kind`, not silently dropped). `core/recorded.py` runs the
+core over Stage 1 deterministic replay files, one LPI per symbol.
+Causality tested (emitted ticks immutable). No real recorded data exists
+yet — exercised on synthetic JSONL recordings.
+
+### 8.4 Per-model evidence (SYNTHETIC — planted flow→price edge)
+
+Protocol: `core/ablation.py` — train on seed 1 (40k ticks, learning on),
+freeze, test on unseen seed 2 (40k ticks); OOS Brier skill vs the
+empirical base rate on the last 5000 resolved labels of the test phase.
+Keep rule decided BEFORE seeing numbers: keep only if OOS calibrated
+skill beats base by > 0.01. Control: the frozen model on signal=0 data.
+
+| Config | Hypothesis | OOS Brier skill (raw) | OOS Brier skill (cal) | Control skill (cal) | Decision |
+|---|---|---|---|---|---|
+| base (4 v0 feats) | flow/price/imbalance predict 30-tick direction | +0.0801 | **+0.1185** | −0.1556 | baseline (kept) |
+| +hawkes | clustered aggressive buying (exponential-kernel buy/sell intensity ratio) precedes continuation | +0.0946 | **+0.1334** | −0.1348 | **KEEP** (+0.0149 > 0.01 bar), default ON |
+| +cusum | abrupt flow-regime shifts (CUSUM on flow z) precede directional moves | +0.0829 | **+0.1238** | −0.1482 | **REJECT** (+0.0053 < bar); incremental over +hawkes +0.0088, also below bar; default OFF, code kept for a real-data re-test (Stage 10) |
+| +both | — | +0.1065 | **+0.1422** | −0.1337 | hawkes kept, cusum rejected (see above) |
+
+Notes: (1) calibration improves OOS skill in all 4 configs (+0.036…+0.041
+over raw). (2) Control skill is strongly NEGATIVE — the correct signature
+of no invented edge: a confident model loses to the base rate where there
+is no signal; a positive control skill would have meant leakage.
+(3) The Hawkes margin (+0.0149) is small — the keep is marginal and must
+be re-confirmed on real data (Stage 10); if it does not confirm, drop it.
+(4) One ablation run mislabeled base as base+hawkes (implicit LPI
+defaults after the keep changed the default to `use_hawkes=True`) — the
+configs now pass explicit flags; the corrected run reproduces the table
+above exactly.
+
+### 8.5 Rejected / deferred (not silently dropped)
+
+- **CUSUM change-point feature — REJECTED** (evidence above). Code stays
+  in `core/lpi.py` (`use_cusum=True` opt-in) for a real-data re-test.
+- **HMM regime — DEFERRED to Stage 3.** The v1 `intelligence/
+  regime_detection.py` is untouched; non-blocking refit + state-store
+  persistence for it is Stage 3 work (Prediction engine owns the regime
+  model). The 0.83 s blocking fit and the dead `from_dict` path are
+  still open (F-03/F-15, unchanged).
+- **Forced-flow priors (F-05) — DEFERRED to Stage 3.** The v1
+  `ForcedFlowModel` is untouched; validation belongs to Stage 3 when the
+  prediction engine is rewritten on the core.
+- **Multi-horizon forecasts — DEFERRED to Stage 3.** The core has one
+  horizon (30 ticks). Funding/OI/liquidation features are also Stage 3
+  (the live feed counts them as ignored for now, visibly).
+- **v1 `Platt` len-based refit trigger bug** — recorded here (§8.3a);
+  v1 files were not modified in this stage.
+
+### 8.6 Stage 2 test evidence
+
+New tests: `predator/tests/test_claude_core.py` (7 ported verbatim from
+the delivery, incl. the no-lookahead test) + `predator/tests/
+test_lpi_stage2.py` (15 tests: Platt raw-only invariant, held-out
+log-loss improvement, refit-trigger bound, pending-stores-raw,
+warm-up gate (no trade before warm tick; gate-off trades cold),
+Survivor day-reset semantics, persistence round-trip (exact),
+backtest periodic save, ablation OOS on synthetic, live-feed
+ticks/causality/determinism/ignored-kinds, per-symbol isolation +
+scale invariance, recorded-replay determinism). **Full suite: 68 passed
+from the repo root (252.82 s) and 68 passed from inside `predator/`
+(317.45 s)** — audit venv, 28 Nov 2026. Breakdown: test_core 15 +
+test_data_layer 21 + test_engine 10 + test_claude_core 7 +
+test_lpi_stage2 15 = 68.

@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~16:30 CET — Stage 1 DONE (data layer, probe verdict, state store).
+Last update: 28 Nov 2026 ~17:30 CET — Stage 2 DONE (Claude core integrated + LPI v1).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -160,17 +160,97 @@ modules are untouched; `run_paper.py` → `predator/run_core_paper.py`
   never hardcoded). No network/subprocess/eval code; stdlib-only imports.
 - **Full suite after integration: 53 passed** (repo root, audit venv,
   73.79 s) — 46 pre-existing (test_core 15 + test_data_layer 21 +
-  test_engine 10) + 7 ported. From inside `predator/`: TBD (recorded below).
+  test_engine 10) + 7 ported. (Not run from inside `predator/` at that
+  checkpoint; both invocations were verified at the end of Stage 2 —
+  68/68 — see §2.5.)
 
-### 2.1–2.5 Continuation (on top of the integrated core) — IN PROGRESS
-- Persistence via the Stage 1 state store (audit F-03), warm-up fix,
-  calibration (audit F-04, raw-only Platt), wiring to the Stage 1 data
-  layer / replay, experimental models with OOS evidence — see below.
+### 2.1–2.5 Continuation (on top of the integrated core) — DONE (28 Nov 2026)
+
+**2.1 Warm-up fix — DONE.** Root cause MEASURED, not assumed: the model
+learns fast (first p≥0.55 at tick 61; p range 0.08–0.88 by tick 500). The
+5-trade train run died because the Survivor daily-loss latch fired at tick
+127 (equity $969.96 < 3% limit) and the v0 backtest never simulated a new
+day — the halt stayed latched for the remaining 39,873 ticks. Fixes:
+(1) warm-up gate `LPI.warmed_up` (500 matured labels) — `backtest.run`
+observes only until it opens; (2) learning-rate schedule (0.10 → 0.02,
+tau 300); (3) `Survivor.new_day` clears daily-loss halts (max-drawdown
+stays latched); (4) backtest day rollover (`day_ticks=20000`); (5)
+`Survivor.check` reason priority — max drawdown dominates and is never
+downgraded to "daily loss" (v0 overwrote the reason, so a combined halt
+could be cleared at the day boundary — found by the Stage 2 test);
+(6) EWZ scale-relative init (first observation sets the mean/variance
+scale — fixed a 1e-4 cross-scale prediction drift in the first ~100
+ticks; now ~6e-12). Result (synthetic, `run_core_paper.py`): train
+5 trades/-$22.29 → **2656 trades/+$8838.92**, first trade at ts 542
+(gate); test frozen 2594 trades/+$9505.43; control 35 trades/-$64.84
+(still near-zero vs 40k ticks — no edge invented on noise).
+
+**2.2 Calibration (audit F-04) — DONE.** `core/calibration.py`: Platt
+scaling trained ONLY on raw outputs (pending stores `raw_p` at forecast
+time; buffer entries version-stamped; 70/30 held-out acceptance).
+OOS (synthetic ablation): `skill_cal` beats `skill_raw` by ~+0.04 in all
+4 configs. Two latent bugs found while porting: (a) the refit trigger
+used `len(buf) % 100` — once the capped deque fills, refit runs on EVERY
+label (ablation went from >120 s to ~26 s after fixing to a monotonic
+counter; **v1's Platt has the same bug** — recorded in AUDIT.md §8,
+not fixed in v1 files); (b) frozen models kept training their calibrator
+on test labels — frozen now means frozen everywhere.
+
+**2.3 Persistence (audit F-03) — DONE.** `core/persistence.py` via the
+Stage 1 state store: `core_lpi_<name>` v1 JSON (logit weights/bias/lr
+schedule, both EWZ normalizers, Platt incl. raw buffer, Hawkes/CUSUM
+state, `n_learned`, rolling mids/flows windows). Saved periodically +
+on shutdown (`backtest.run(store=..., save_every_ticks=...)`), loaded on
+startup. PROVEN by test: train → save → fresh LPI → load → identical
+predictions on the same continuation ticks (exact equality). Pending
+queue + `resolved` deque are transient by design (documented; bounded by
+`horizon` ticks). The round-trip test caught a real gap first (rolling
+windows were missing from the state) — fixed before green.
+
+**2.4 Live-feed wiring — DONE.** `core/live_feed.py`: Stage 1 typed
+events → per-second core Ticks (perps book preferred, Vision spot
+fallback; trades → USD-notional 1s buckets; Funding/OI/Liquidation/
+Kline counted in `ignored_by_kind`, not silently dropped).
+`core/recorded.py`: `run_recorded` over Stage 1 deterministic replay
+files, one LPI per symbol. Tested incl. causality (emitted ticks are
+immutable) + determinism. No real recorded data exists yet — exercised
+on synthetic JSONL recordings; first real recording run is Stage 8.
+
+**2.5 Experimental models (max two, OOS evidence) — DONE.** Ablation
+`core/ablation.py` (train seed 1 / test seed 2, 40k ticks each, frozen,
+SYNTHETIC planted edge; OOS scores on the last 5000 resolved labels):
+base skill_cal **+0.1185**, +hawkes **+0.1334** (margin +0.0149 >
+pre-set 0.01 bar → **KEEP**, default ON), +cusum **+0.1238** (margin
++0.0053 → **REJECT**, default OFF), +both +0.1422 (cusum incremental
+over +hawkes +0.0088 → still REJECT). Control (frozen model on
+signal=0 data): skill_cal −0.13…−0.16 — no edge invented on noise
+(negative = the confident model loses to the base rate where there is
+no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
+
+### Stage 2 — DONE (28 Nov 2026) — with explicit deferrals
+- Genuinely complete: integration (layout decision recorded), warm-up
+  fix, raw-only calibration, learned-state persistence (proven by test),
+  live-feed/recorded wiring, 2 experimental models with OOS keep/reject.
+- **Deferred to Stage 3 (NOT silently dropped):** HMM regime (v1
+  `intelligence/regime_detection.py` untouched — non-blocking refit +
+  state-store persistence is Stage 3 work, which owns the regime model);
+  forced-flow priors (audit F-05 — the v1 `ForcedFlowModel` is untouched;
+  validation belongs to Stage 3 when the prediction engine is rewritten
+  on the core); multi-horizon forecasts (core has one horizon, 30 ticks).
+- **Stage 3 prerequisites (now satisfied):** persisted LPI state exists
+  and is tested; calibrated probabilities exist; the core consumes typed
+  events; the ablation harness exists for future models.
+- **Final suite (Stage 2 complete): 68 passed from the repo root
+  (252.82 s) AND 68 passed from inside `predator/` (317.45 s)** — audit
+  venv, 28 Nov 2026. Breakdown: test_core 15 + test_data_layer 21 +
+  test_engine 10 + test_claude_core 7 + test_lpi_stage2 15 = 68. (Suite
+  time grew from ~74 s: the n=20000 ablation test is the main addition;
+  wall time is VM-throttle-inflated on this 1.5-CPU box.)
 
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
-2. **LPI engine (Part 3)** — latent-pressure features + online-logit baseline comparison; original models only with hypothesis + OOS evidence.
+2. **LPI engine (Part 3)** — DONE (28 Nov 2026, see above — Claude core integrated + warm-up, calibration, persistence, live-feed wiring, 2 experimental models with OOS evidence; HMM / forced-flow / multi-horizon deferred to Stage 3).
 3. **Prediction engine (Part 7)** — multi-horizon probabilistic forecasts + calibration monitoring.
 4. **Agents (Part 4)** — RADAR, HUNTER, FLOW, LIQUIDITY, QUANT, MACRO, MEMORY, PREDICTOR, EXECUTION, ARBITER, SURVIVOR (quant modules, async, structured messages).
 5. **Opportunity discovery + evaluation (Part 5)** — detection layer + evaluation layer (prob, expectancy, excursions, costs, uncertainty).
