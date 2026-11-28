@@ -53,8 +53,16 @@ Last update: 28 Nov 2026 ~16:30 CET — Stage 1 DONE (data layer, probe verdict,
   (spot anchor), `BybitAdapter` (perp, WS-primary, REST soft-fails on 403),
   `OkxAdapter` (perp, primary; `BTCUSDT` ↔ `BTC-USDT-SWAP`). An unreachable
   exchange fails soft (`AdapterUnavailable`, feed marked down, never a crash).
-  Real-payload check: `predator/live_check_adapters.py` (runner job in the
-  probe workflow; see run log for the verdict on the commit that adds it).
+  Real-payload check: `predator/live_check_adapters.py` (runner job
+  `live-adapters` in the probe workflow) — **ALL OK on run 46158929699**
+  (28 Nov 2026 ~15:16 UTC, headSha `c755746`): OKX funding/OI/mark/klines
+  REST parse real payloads, OKX WS (:443) + Bybit WS stream real events,
+  Bybit REST soft-fails 403 as designed. Two real bugs found + fixed by
+  this check: OKX mark-price endpoint was `/market/mark-price` (404; correct
+  is `/public/mark-price` + `/market/ticker` fallback) and Bybit linear has
+  no `liquidation.*` WS topic (one bad topic rejects the whole subscribe —
+  now fails loud instead of hanging); OKX `liquidation-orders` subscribes
+  by `instType`, not `instId`.
 - `predator/data/stream.py`: `StreamManager` — one task per (adapter, symbol),
   reconnect with exponential backoff (1 s ×2, cap 60 s), heartbeat/staleness,
   sequence validation (OKX `prev_seq` exact chaining; Bybit/Binance monotonic
@@ -99,15 +107,13 @@ Last update: 28 Nov 2026 ~16:30 CET — Stage 1 DONE (data layer, probe verdict,
   Venv: `/tmp/pred-audit-venv` (Python 3.12.3, pytest 9.2.0).
 
 ### Stage 1 — what remains / deferred
-- Live end-to-end adapter validation on the runner (`live_check_adapters.py`,
-  job `live-adapters` in the probe workflow) — verdict lands in the run log
-  of the commit that adds it; if OKX REST parsing fails on a real payload,
-  fix the adapter before Stage 2 consumes it.
 - Raw recording at production rate is NOT started yet (no v2 engine consumes
   the layer); Stage 10 needs recordings — start the recorder when the first
   v2 runtime exists (Stage 2/8), or run `DataLayer` standalone to record.
 - Bybit OI has no public WS topic: OI comes from OKX only while Bybit REST
   is 403'd. If OKX ever dies too, OI is unavailable (logged, not faked).
+  Bybit liquidations have no public-linear WS topic either (same reason);
+  OKX is the liquidation source on both REST and WS.
 - `data_ok` per-feed health is exposed by `DataLayer.health()`; wiring it
   into the v2 engine's entry gate is Stage 8 work (v1's `market_data.py`
   watchdog is untouched).
