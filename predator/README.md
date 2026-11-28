@@ -50,9 +50,36 @@ Mandatory config: `TRADING_MODE=PAPER`, `LIVE_TRADING_ENABLED=false`,
 HUNTER → EVALUATOR → ARBITER → SURVIVOR → EXECUTION) with entries,
 exits, fees, slippage, funding, partial fills, ledger, equity and
 drawdown. State persists across 6 h relays under `state/predator/`
-(gitignored). Tests: `python -m pytest tests/ -q` — 240 passed
+(gitignored). Tests: `python -m pytest tests/ -q` — 344 passed
 (28 Nov 2026, both from the repo root and from inside `predator/`).
 All market-data results so far are SYNTHETIC — no real recorded data
 exists yet. The v2 runtime is NOT wired into the live chain (merge
 decision after Stage 13); never touch `never-stop.yml`, `host.py` or
 `predator_runner.py` for v2 work.
+
+## Telegram control panel (Stage 12, Part 14)
+
+```bash
+# Needs TELEGRAM_BOT_TOKEN + TELEGRAM_AUTHORIZED_USER_ID in the
+# environment (GitHub Secrets on the runner; never in code, tests, or logs).
+python run_paper_v2.py --mode synthetic --ticks 1500 --telegram
+# Prop-firm adapter (disabled by default; EXAMPLE values only, not any
+# real firm's rules — check the firm's current official docs first):
+python run_paper_v2.py --mode synthetic --ticks 1500 \
+    --propfirm predator/config/propfirm_example.yaml --telegram
+```
+
+All 25 commands (`/start /help /status /dashboard /balance /positions
+/performance /profit /history /analysis /signals /market /opportunities
+/confidence /risk /drawdown /exposure /pause /resume /closeall /shutdown
+/restart /report /daily /weekly`) read live runtime state; where a
+source has no data yet the reply says so. Security: authorized user IDs
+only, 30 commands/min/user (10/min per command), audit log at
+`state/predator/telegram_audit.jsonl`, and `/closeall` / `/shutdown` /
+`/restart` need a confirmation code (`/confirm CODE`, 5 min). Telegram
+never bypasses SURVIVOR: `/pause` / `/resume` map to the typed
+`risk.control` halt/resume, and `/closeall` halts first, then closes
+through the normal execution close path. Without the env vars (or when
+Telegram is down) the engine runs WITHOUT Telegram — notifications
+queue with backoff and drain on reconnect. Tests: 344 passed
+(28 Nov 2026, both invocations).

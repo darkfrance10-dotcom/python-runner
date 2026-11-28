@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~23:55 CET — Stage 11 DONE (prop-firm adapter, 312/312 green).
+Last update: 28 Nov 2026 ~21:00 CET — Stage 12 DONE (Telegram control panel, 344/344 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -1342,6 +1342,163 @@ run_backtest_stage11.py` from `predator/`).
   auto-application question can be revisited on real data without
   the unbounded-walk failure mode.
 
+## Stage 12 — Telegram control panel (Part 14) — DONE (28 Nov 2026)
+
+All numbers below are SYNTHETIC (hand-built ticks, planted edges) —
+no real recorded data exists yet. Full evidence: `predator/AUDIT.md`
+§18. The v1 `telegram_ui/` is UNTOUCHED; the v2 panel is a separate
+implementation on the v2 core (`predator/core/agents/telegram_panel.py`,
+stdlib only — no python-telegram-bot dependency, so the v1 F-01
+httpx/proxy crash class cannot recur; the live transport is stdlib
+urllib long-polling).
+
+### 12a. Full command list (Part 14) — DONE
+- All 25 commands + /confirm: /start /help /status /dashboard
+  /balance /positions /performance /profit /history /analysis /signals
+  /market /opportunities /confidence /risk /drawdown /exposure /pause
+  /resume /closeall /shutdown /restart /report /daily /weekly.
+- Every command returns ACTUAL system data via `RuntimeStateProvider`
+  (a `PaperRuntime` adapter): equity/positions/ledger, skill table,
+  consensus + last ARBITER decision, RADAR tick + funding + feed
+  health, HUNTER detector status + EVALUATOR outcomes, loss summary,
+  prop-firm challenge status, Stage 10/11 committed reports
+  (performance appends the walk-forward metrics + validation
+  verdicts), MEMORY rows + MACRO availability. Where a source has no
+  data yet the reply says so explicitly (tested: no trades / no
+  consensus / no tick => "No closed trades yet" / "No consensus yet" /
+  "no market tick seen yet", never an invented number).
+- /report renders the Stage 9 daily loss report (`render_text`);
+  /daily and /weekly roll the ledger up by event-time day (current
+  day / last 7 days, with per-day PnL); a period with no trades says so.
+
+### 12b. Real-time notifications — DONE
+- `PanelEventBridge` (passive bus subscriber, NOT an agent — never in
+  `build_system`, so it cannot stall the tick loop) translates: fills
+  -> entry/exit (stop/target/time/manual_close_all), evaluated
+  candidates at/above the ARBITER gate (p >= 0.55, net return >= 1 bp)
+  -> opportunities, high-severity detector firings -> anomalies, halt
+  / veto -> risk warnings, `loss.daily_report` -> daily report,
+  `note_error` -> system errors.
+- `PanelNotifier`: sync `put` (never raises), bounded queue (1000),
+  per-kind rate limits (opportunity 5/60 s, entry 10/60 s, exit 10/60 s,
+  risk 10/60 s, anomaly 5/60 s, error 5/60 s, daily 1/day — over-limit
+  dropped + counted), retry with backoff (1 s doubling to 60 s),
+  failed sends re-queued at the front (order preserved).
+
+### 12c. Security — DONE
+- Auth by `TELEGRAM_AUTHORIZED_USER_ID` (env only, comma-separated);
+  unset => nobody authorized (fail closed). Strangers get silence, no
+  acknowledgement of the system, no data; the attempt is audit-logged.
+- Token in `TELEGRAM_BOT_TOKEN` env only; the panel never holds it,
+  never logs it (transport logs method names only), never in state or
+  audit log. Tests use no token at all (MockTransport).
+- Audit log: JSONL under `state/predator/telegram_audit.jsonl`
+  (gitignored): ts, user_id, authorized, command, args, result, detail.
+- Rate limiting: 30 commands/user/60 s AND 10/user/command/60 s.
+- Confirmations: /closeall /shutdown /restart NEVER execute bare;
+  one-time 4-hex codes, TTL 300 s, single-use, bound to the requesting
+  user. /pause /resume map to the typed `risk.control` halt/resume
+  (manual-resume-only semantics preserved). Telegram NEVER bypasses
+  SURVIVOR: the panel has no code path to an order, a fill, or a sizing
+  decision.
+
+### 12d. Telegram outage never stops the engine — DONE (proven)
+- The panel runs as an isolated asyncio task next to the engine;
+  `run_panel` catches every transport failure, logs, backs off and
+  retries; the notifier has its own independent retry loop. The engine
+  starts and runs WITHOUT Telegram when the token or user id is absent
+  (`--telegram` prints "not configured — running WITHOUT Telegram").
+- Proven by test: transport killed mid-run -> engine keeps trading
+  (ticks 72 -> 80 while down, position opens), notifications queue,
+  queue drains exactly once on reconnect, zero crashes.
+- Bug found en route (fixed): a fast-returning transport made
+  `run_panel` busy-loop `poll()` with no sleep and starved the engine
+  task (debug run printed nothing in 40 s) — now a 0.05 s idle sleep
+  when a poll returns no updates (the real long-poll blocks
+  server-side, so this costs nothing in production).
+
+### 12e. Prop-firm adapter wired into the runtime — DONE (Stage 11 deferred item 3, CLOSED)
+- `run_paper_v2.py --propfirm <path>` enables the adapter; disabled
+  by default. `PaperRuntime` builds it (rules via `load_rules`, MACRO
+  provider from the runtime) and sets it on `SurvivorAgent.propfirm`;
+  `_on_decision` gates AFTER `sv.check_order` — an order is approved
+  only when BOTH approve, an adapter veto emits the same `TOPIC_VETO`,
+  and a SURVIVOR veto is never even consulted by the adapter
+  (`n_checked` stays 0). Adapter sees the same equity stream (eager
+  breach detection) and fills; its state persists as
+  `core_propfirm_<name>` (relay proven). Evidence (SYNTHETIC): tight
+  50% per-symbol cap blocks the SURVIVOR-approved 6.0 order (0 trades,
+  `n_checked=1, n_blocked=1`, veto names the cap); the EXAMPLE template
+  passes it (1 trade, target close). `report()` gains `propfirm`
+  (challenge status) + `propfirm_configured` + shutdown/restart flags.
+- Close-all path: new topic `order.close_all`; EXECUTION records the
+  request and closes on the next snapshot tick(s) through the shared
+  `_close_position` helper (same `acct.close` + `order.fill` as a
+  stop/target exit, ledger reason `manual_close_all`), preceded by a
+  `risk.control` halt. Measured: the bus delivers a round's messages
+  concurrently, so the close lands within the next couple of market
+  ticks, not guaranteed on the very next one (panel replies say so;
+  the close-request flag is in-memory only — the halt persists, so a
+  relay restart can open nothing new).
+
+### 12f. Tests — DONE
+- New `predator/tests/test_telegram_stage12.py`: 32 tests (command
+  inventory on a canned state built from a real PaperRuntime lifecycle
+  report, missing-source honesty, auth, env parsing, rate limits,
+  confirmations, audit log, notification translation + rate limits +
+  overflow, outage resilience, real-runtime pause/resume/closeall/
+  shutdown, prop-firm block/pass/never-unblock-veto/disabled/
+  relay, provider reads on a real runtime).
+- Full suite: **344 passed from the repo root (153.24 s) AND 344 passed
+  from inside `predator/` (150.31 s)** — `/tmp/pred-stage9-venv`
+  (Python 3.12.3, pytest 9.2.0), 28 Nov 2026. Breakdown: 312 Stage
+  1–11 + 32 new Stage 12. No regressions, no existing test touched
+  (three modules extended additively: `messages.py` gained
+  `TOPIC_CLOSE_ALL`; `execution_agent.py` gained the close-all request
+  + shared `_close_position`; `survivor_agent.py` gained the optional
+  post-SURVIVOR prop-firm gate; `paper_runtime.py` gained the wiring
+  + flags + report section). Also 32/32 with hostile bracketed-IPv6
+  `no_proxy` set. All results synthetic where market data is involved.
+
+### Stage 12 — what remains / deferred
+- **No live Telegram session has ever been run.** The panel is proven
+  against MockTransport + the real runtime; the first real run needs
+  the operator to set `TELEGRAM_BOT_TOKEN` +
+  `TELEGRAM_AUTHORIZED_USER_ID` (GitHub Secrets on the runner, env
+  vars locally) and launch `run_paper_v2.py --telegram`. The v2 runtime
+  is NOT wired into the live chain (merge decision after Stage 13).
+- **Close-request flag is in-memory only** (see 12e): if a relay
+  restart lands between the request and the next tick, the operator
+  re-issues /closeall; the halt persists, so nothing new can open.
+- **Multi-day validation** (Stage 11 item, unchanged): min-trading-days
+  and consistency cannot be measured non-trivially on 1-day synthetic
+  runs — a multi-day backtest or real recordings are needed (Stage 13
+  validation item).
+- **No real firm's rules loaded** (unchanged): the template is
+  EXAMPLE-only by design; loading a real firm's published rules is
+  operator work (check current official docs, set `source` /
+  `source_date`).
+- **OOD reference swap-in in the LOSS agent** (Stage 10 item,
+  unchanged): wiring exists and is tested; the runtime swap waits for
+  real entries in volume.
+- **Correlation default still assumed 0.85, impact kappa (10 bps)
+  uncalibrated, queue position an approximation** — all need real
+  fills / real data (unchanged from Stage 8).
+- **MEMORY linear-scan index past ~100k rows** (Stage 4/8 item,
+  unchanged).
+- **Trust-gate re-tune / real-data run still open** (operator
+  decision, unchanged from Stage 10): no live run has ever been
+  made; `state/predator/raw/` does not exist.
+
+### Stage 13 prerequisites (now satisfied)
+- The Telegram panel exists with all 25 commands on live runtime
+  state, notifications, security (auth/rate-limit/confirmation/audit)
+  and outage proof — Stage 13 (hardening + docs) can treat the panel
+  as a finished component: install instructions, launch command
+  (`run_paper_v2.py --telegram`), and architecture docs only need to
+  describe it, not build it. The prop-firm adapter is wired into the
+  runtime, closing the last Stage 11 deferred item.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -1355,7 +1512,7 @@ run_backtest_stage11.py` from `predator/`).
 9. **Learning from losses (Part 11)** — DONE (28 Nov 2026, see above — loss-analysis framework + monitoring aggregates + safe-update guardrails + daily loss report, 13th agent, relay-proof; 263/263 green).
 10. **Backtesting (Part 12)** — DONE (28 Nov 2026, see below — full framework: walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards, regime split, shadow head, trust-gate re-tune procedure; re-tests Hawkes/CUSUM/PerpsPrior/perps/collinear learner; 287/287 green).
 11. **Prop-firm adapter (Part 13)** — DONE (28 Nov 2026, see above — configurable risk-rules adapter after SURVIVOR, SafeUpdater cumulative-offset bound ±0.5, backtest validation vs the Stage 10 framework; example template only, no real firm's rules claimed; 312/312 green).
-12. **Telegram (Part 14)** — full command list, real data, audit logs, rate limiting, confirmations.
+12. **Telegram (Part 14)** — DONE (28 Nov 2026, see below — full command list on live runtime state, real-time notifications, auth/rate-limit/confirmation/audit security, outage-proof panel, prop-firm adapter wired into the runtime; 344/344 green).
 13. **Hardening + docs (Parts 15, 18)** — tests green, install instructions, launch command, architecture docs.
 
 ## State / continuation

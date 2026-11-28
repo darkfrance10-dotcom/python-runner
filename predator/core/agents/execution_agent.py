@@ -56,8 +56,8 @@ from ..execution_engine import (BookView, ExecutionEngine, Order,
                                 WorkingOrder, split_twap)
 from ..types import Tick
 from .base import Agent
-from .messages import (TOPIC_APPROVED, TOPIC_EQUITY, TOPIC_FILL,
-                       TOPIC_FUNDING, TOPIC_SNAPSHOT)
+from .messages import (TOPIC_APPROVED, TOPIC_CLOSE_ALL, TOPIC_EQUITY,
+                       TOPIC_FILL, TOPIC_FUNDING, TOPIC_SNAPSHOT)
 
 log = logging.getLogger("predator.agents.execution")
 
@@ -70,7 +70,7 @@ def execution_state_name(name: str) -> str:
 
 class ExecutionAgent(Agent):
     name = "execution"
-    topics = (TOPIC_APPROVED, TOPIC_SNAPSHOT, TOPIC_FUNDING)
+    topics = (TOPIC_APPROVED, TOPIC_SNAPSHOT, TOPIC_FUNDING, TOPIC_CLOSE_ALL)
 
     def __init__(self, bus=None, cfg: Config | None = None,
                  tp_bps: float = 40.0, sl_bps: float = 25.0, timeout_s: float = 5.0,
@@ -88,6 +88,14 @@ class ExecutionAgent(Agent):
             twap_participation=self.cfg.twap_participation)
         self._working: WorkingOrder | None = None  # approved order in flight
         self._last_tick: Tick | None = None
+        # Stage 12 — operator close-all request (order.close_all): a
+        # pending request is executed on the NEXT snapshot tick, through
+        # the same close path as a stop/target exit (never instantly
+        # mid-tick: a close needs the tick's book for the exit price).
+        # In-memory only by design: the accompanying risk.control halt
+        # DOES persist, so a relay restart can open nothing new; the
+        # operator re-issues the close if the restart lands first.
+        self._close_requested: dict | None = None
         self.rejected_forgeries = 0
         self.fills: list[dict] = []
         self.funding_payments: list[dict] = []
@@ -279,12 +287,90 @@ class ExecutionAgent(Agent):
         self.save()
         return rec
 
+    # ------------------------------------------------------------ operator close-all (Stage 12)
+    def request_close_all(self, actor: str = "operator",
+                          reason: str = "manual close-all") -> dict:
+        """Record an operator close-all request. Executed on the NEXT
+        snapshot tick via ``_close_position`` — the same ``acct.close``
+        + ``order.fill`` path as a stop/target exit, so SURVIVOR /
+        ARBITER / LOSS all see the close fill exactly as they see any
+        other exit. Returns the pre-close state for the reply."""
+        self._close_requested = {"actor": actor, "reason": reason}
+        return self.close_all_status()
+
+    def close_all_status(self) -> dict:
+        pos = self.acct.pos
+        return {
+            "has_position": pos is not None,
+            "position": (None if pos is None else {
+                "side": pos.side, "qty": pos.qty, "entry": pos.entry,
+                "open_ts": pos.open_ts}),
+            "has_working_order": self._working is not None,
+            "close_requested": self._close_requested is not None,
+        }
+
+    def _close_position(self, tick, symbol: str, reason: str,
+                        correlation_id: str = "") -> dict | None:
+        """Close the open position at this tick's book (the single
+        close path: stop / target / time / manual_close_all all land
+        here). Returns the close-fill record, or None when no position
+        is open."""
+        pos = self.acct.pos
+        if pos is None:
+            return None
+        qty, entry = pos.qty, pos.entry
+        self.acct.close(tick, reason)
+        exit_px = self.acct.ledger[-1]["exit"] if self.acct.ledger else entry
+        mid = tick.mid
+        slip = ((exit_px - mid) / mid * 1e4 if pos.side > 0
+                else (mid - exit_px) / mid * 1e4) if mid else 0.0
+        fill = {"symbol": symbol, "ts": tick.ts, "kind": "close",
+                "side": pos.side, "qty": qty, "requested_qty": qty,
+                "filled_qty": qty, "price": exit_px,
+                "avg_price": exit_px, "fee": qty * exit_px * self.cfg.taker_fee,
+                "fee_rate": self.cfg.taker_fee, "liquidity": "taker",
+                "slippage_bps": round(slip, 4),
+                "walk_slippage_bps": round(slip, 4),
+                "impact_bps": 0.0, "participation": 1.0,
+                "remaining_qty": 0.0, "status": "FILLED",
+                "queue_ahead": 0.0, "twap_child": None,
+                "reason": reason,
+                "pnl": self.acct.ledger[-1]["pnl"] if self.acct.ledger else 0.0,
+                "note": ""}
+        self.fills.append(fill)
+        self.save()
+        if self.bus is not None:
+            self.emit(TOPIC_FILL, fill, ts=float(tick.ts),
+                      correlation_id=correlation_id)
+        return fill
+
+    def _cancel_working(self, tick, symbol: str, note: str,
+                        correlation_id: str = "") -> None:
+        """Cancel the working order (if any) with a CANCELLED fill record."""
+        if self._working is None:
+            return
+        order = self._working.order
+        book = BookView(ts=float(tick.ts), bids=tick.bids, asks=tick.asks,
+                        buy_vol=tick.buy_vol, sell_vol=tick.sell_vol)
+        fill = self.engine.empty_fill(
+            order, book, "CANCELLED",
+            remaining=self._working.remaining, note=note)
+        self._emit_fill(fill, symbol, correlation_id)
+        self._finish_working()
+
     # ------------------------------------------------------------ messages
     async def on_message(self, msg) -> None:
         p = msg.payload
         if msg.topic == TOPIC_FUNDING:
             self.apply_funding(str(p.get("symbol", "BTCUSDT")),
                                p.get("rate"), float(p.get("ts", 0.0)))
+            return
+        if msg.topic == TOPIC_CLOSE_ALL:
+            # Operator close-all (Stage 12, via the Telegram panel):
+            # record the request; the close itself happens on the next
+            # snapshot tick, on that tick's book (see _close_position).
+            self.request_close_all(actor=str(p.get("actor", "operator")),
+                                   reason=str(p.get("reason", "manual close-all")))
             return
         if msg.topic == TOPIC_APPROVED:
             # The veto-proof gate: only SURVIVOR-approved orders exist here.
@@ -351,6 +437,19 @@ class ExecutionAgent(Agent):
         # the latency gate has passed (tick.ts >= arrival_ts).
         if self._working is not None and tick.ts >= self._working.order.arrival_ts:
             self._execute_working(book, symbol, msg.correlation_id)
+        # 1b) operator close-all (Stage 12): a pending request cancels
+        # the working order (if it survived step 1) and closes the open
+        # position through the normal close path — same ledger entry,
+        # same order.fill, same SURVIVOR/LOSS visibility as a stop exit.
+        if self._close_requested is not None:
+            self._cancel_working(
+                tick, symbol,
+                f"cancelled by operator close-all "
+                f"(actor {self._close_requested['actor']})",
+                msg.correlation_id)
+            self._close_position(tick, symbol, "manual_close_all",
+                                 msg.correlation_id)
+            self._close_requested = None
         # 2) manage the open position (stop / target / time exit).
         if self.acct.pos is not None:
             pos = self.acct.pos
@@ -366,30 +465,8 @@ class ExecutionAgent(Agent):
             elif tick.ts - pos.open_ts >= self.cfg.horizon:
                 reason = "time"
             if reason is not None:
-                qty, entry = pos.qty, pos.entry
-                self.acct.close(tick, reason)
-                exit_px = self.acct.ledger[-1]["exit"] if self.acct.ledger else entry
-                mid = tick.mid
-                slip = ((exit_px - mid) / mid * 1e4 if pos.side > 0
-                        else (mid - exit_px) / mid * 1e4) if mid else 0.0
-                fill = {"symbol": symbol, "ts": tick.ts, "kind": "close",
-                        "side": pos.side, "qty": qty, "requested_qty": qty,
-                        "filled_qty": qty, "price": exit_px,
-                        "avg_price": exit_px, "fee": qty * exit_px * self.cfg.taker_fee,
-                        "fee_rate": self.cfg.taker_fee, "liquidity": "taker",
-                        "slippage_bps": round(slip, 4),
-                        "walk_slippage_bps": round(slip, 4),
-                        "impact_bps": 0.0, "participation": 1.0,
-                        "remaining_qty": 0.0, "status": "FILLED",
-                        "queue_ahead": 0.0, "twap_child": None,
-                        "reason": reason,
-                        "pnl": self.acct.ledger[-1]["pnl"] if self.acct.ledger else 0.0,
-                        "note": ""}
-                self.fills.append(fill)
-                self.save()
-                if self.bus is not None:
-                    self.emit(TOPIC_FILL, fill, ts=float(tick.ts),
-                              correlation_id=msg.correlation_id)
+                self._close_position(tick, symbol, reason,
+                                     msg.correlation_id)
         # 3) mark + publish equity (SURVIVOR's input).
         equity = self.acct.mark(tick)
         self.emit(TOPIC_EQUITY, {"symbol": symbol, "ts": tick.ts,

@@ -51,6 +51,12 @@ Wiring closed in this stage:
   live mode are counted the same way. ``record_error`` / ``record_ok``
   are also the runtime's public entry points for operator / Telegram
   error reports (Stage 12).
+
+Stage 12 additions: ``propfirm_config`` enables the prop-firm adapter
+AFTER SURVIVOR (disabled by default — see ``SurvivorAgent.propfirm``);
+Telegram /shutdown and /restart set ``_shutdown_requested`` /
+``_restart_requested``, polled every tick so the loop stops cleanly
+after the current tick (state persisted by ``stop()``).
 """
 from __future__ import annotations
 
@@ -70,9 +76,16 @@ from .agents.messages import TOPIC_FUNDING, new_message
 from .agents.system import build_system
 from .config import Config
 from .live_feed import LiveFeed
+from .propfirm import PropFirmAdapter, load_rules
 from .replay import synthetic
 
 log = logging.getLogger("predator.paper_runtime")
+
+
+class _RuntimeStop(Exception):
+    """Internal: a Telegram /shutdown or /restart asked the run loop
+    to stop after the current tick (NOT an error)."""
+
 
 MODES = ("synthetic", "recorded", "live")
 DEFAULT_STATE_DIR = repo_root() / "state" / "predator"
@@ -107,7 +120,8 @@ class PaperRuntime:
                  synthetic_skip: int = 0, ticks=None,
                  recording_paths=None, data_layer=None, adapters=None,
                  save_every_ticks: int = 500, warmup_labels: int = 500,
-                 store=None, name: str = "paper"):
+                 store=None, name: str = "paper",
+                 propfirm_config=None):
         if mode not in MODES and mode != "ticks":
             raise ValueError(f"unknown mode {mode!r} (expected {MODES} or 'ticks')")
         self.mode = mode
@@ -124,6 +138,29 @@ class PaperRuntime:
                                  symbol=self.symbol, cfg=self.cfg,
                                  warmup_labels=warmup_labels, name=name)
         self.bus = self.orch.bus
+        # Stage 12 — Telegram shutdown/restart flags (set by the panel
+        # via RuntimeStateProvider; the run loop polls them every tick
+        # and stops after the current tick — the engine is never killed
+        # mid-tick and state is persisted by stop()).
+        self._shutdown_requested = False
+        self._restart_requested = False
+        # Stage 12 (deferred Stage 11 item 3) — prop-firm adapter,
+        # DISABLED by default; enabled only when a config file path is
+        # provided. It sits AFTER SURVIVOR (wired on the SurvivorAgent)
+        # and gates NEW positions only; SURVIVOR's veto stays absolute.
+        self.propfirm: PropFirmAdapter | None = None
+        self._propfirm_state_name = f"core_propfirm_{name}"
+        if propfirm_config is not None:
+            rules = load_rules(propfirm_config)
+            macro_provider = self.orch.by_name["macro"].provider
+            self.propfirm = PropFirmAdapter(
+                rules=rules, initial_capital=self.cfg.initial_capital,
+                macro_provider=macro_provider)
+            self.survivor.propfirm = self.propfirm
+            self._load_propfirm()
+            log.info("prop-firm adapter enabled from %s "
+                     "(rules: %s)", propfirm_config,
+                     "enabled" if rules.enabled else "disabled")
         self.feed = LiveFeed(symbols=[self.symbol])
         self.synthetic_seed = synthetic_seed
         self.synthetic_n = synthetic_n
@@ -176,14 +213,21 @@ class PaperRuntime:
         await self.orch.start()
         self._running = True
         try:
-            if self.mode == "synthetic":
-                await self._run_synthetic(max_ticks)
-            elif self.mode == "ticks":
-                await self._run_ticks(max_ticks)
-            elif self.mode == "recorded":
-                await self._run_recorded(max_ticks)
-            elif self.mode == "live":
-                await self._run_live(max_ticks)
+            try:
+                if self.mode == "synthetic":
+                    await self._run_synthetic(max_ticks)
+                elif self.mode == "ticks":
+                    await self._run_ticks(max_ticks)
+                elif self.mode == "recorded":
+                    await self._run_recorded(max_ticks)
+                elif self.mode == "live":
+                    await self._run_live(max_ticks)
+            except _RuntimeStop:
+                # Telegram /shutdown or /restart: stop cleanly after the
+                # current tick (report + persist below, as on any exit).
+                log.info("runtime stopping on operator request "
+                         "(shutdown=%s restart=%s)",
+                         self._shutdown_requested, self._restart_requested)
         finally:
             # Flush complete ticks the LiveFeed still holds, then build
             # the report BEFORE stop() closes the databases (report reads
@@ -228,6 +272,39 @@ class PaperRuntime:
                     fn(run_id or self.run_id)
                 except Exception:  # noqa: BLE001 — one bad row never kills the run
                     log.exception("error saving %s", agent.name)
+        self._save_propfirm(run_id or self.run_id)
+
+    # ------------------------------------------------------------ prop-firm persistence (Stage 12)
+    def _save_propfirm(self, run_id: str = "") -> None:
+        if self.propfirm is None:
+            return
+        try:
+            self.store.save_state(
+                self._propfirm_state_name, 1,
+                json.dumps({"version": 1,
+                            "adapter": self.propfirm.state_dict()}), run_id)
+        except Exception:  # noqa: BLE001 — one bad row never kills the run
+            log.exception("error saving prop-firm adapter state")
+
+    def _load_propfirm(self) -> None:
+        if self.propfirm is None:
+            return
+        try:
+            rec = self.store.load_state(self._propfirm_state_name,
+                                        expected_version=1)
+        except Exception:  # noqa: BLE001 — a bad row starts fresh, never crashes
+            log.warning("prop-firm: stored state unreadable; starting fresh")
+            return
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") == 1 and d.get("adapter") is not None:
+                self.propfirm = PropFirmAdapter.from_state(d["adapter"])
+                self.survivor.propfirm = self.propfirm
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("prop-firm: stored payload unusable (%s); "
+                        "starting fresh", e)
 
     # ------------------------------------------------------------ error counting (Stage 8)
     def record_error(self, source: str = "unknown") -> dict | None:
@@ -355,6 +432,10 @@ class PaperRuntime:
         self._poll_agent_errors()
         if self.ticks % self.save_every_ticks == 0:
             self.save()
+        # Stage 12 — Telegram /shutdown or /restart: stop after the
+        # current tick (state is persisted by stop() in run()'s finally).
+        if self._shutdown_requested or self._restart_requested:
+            raise _RuntimeStop()
 
     # ------------------------------------------------------------ report
     def report(self) -> dict:
@@ -421,6 +502,11 @@ class PaperRuntime:
             "ledger": [dict(t) for t in acct.ledger],
             "halted": bool(sv.sv.halted),
             "halt_reason": sv.sv.reason,
+            "shutdown_requested": bool(self._shutdown_requested),
+            "restart_requested": bool(self._restart_requested),
+            "propfirm": (None if self.propfirm is None
+                         else self.propfirm.challenge_status()),
+            "propfirm_configured": self.propfirm is not None,
             "error_count": sv.sv.error_count,
             "errors_recorded": self.errors_recorded,
             "agent_errors": {n: h["errors"]

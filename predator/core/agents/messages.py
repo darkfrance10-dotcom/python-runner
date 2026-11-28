@@ -41,6 +41,7 @@ TOPIC_FUNDING = "market.funding"          # Stage 7: OKX funding rate ->
 TOPIC_EQUITY = "account.equity"           # EXECUTION -> SURVIVOR / all
 TOPIC_RISK_HALT = "risk.halt"             # SURVIVOR -> all: trading halted / resumed
 TOPIC_RISK_CONTROL = "risk.control"       # operator -> SURVIVOR: {"command": "halt"|"resume", "actor": ..., "reason": ...} (Stage 6: typed manual halt/resume; Telegram /shutdown + /resume arrive here in Stage 12)
+TOPIC_CLOSE_ALL = "order.close_all"        # Stage 12: operator -> EXECUTION: {"actor": ..., "reason": ...} — close the open position (if any) + cancel the working order on the NEXT market tick, through the normal execution close path (same acct.close + order.fill as a stop/target close). A close is risk-reducing, not a new position, so it needs no SURVIVOR approval; /closeall first publishes a risk.control halt so no new entry can open meanwhile. Telegram is the only sender.
 TOPIC_LOSS_FEEDBACK = "quant.loss_feedback"  # Stage 9: LOSS -> QUANT: a head whose realized loss rate persistently exceeds its stated probability, with the evidence (n, loss rate, expected rate, excess). QUANT demotes through the existing CalibrationMonitor path; the LOSS agent never demotes anything itself.
 TOPIC_LOSS_REPORT = "loss.daily_report"    # Stage 9: LOSS -> all: the typed per-day loss report (Stage 12 renders it in Telegram).
 
@@ -49,7 +50,7 @@ KNOWN_TOPICS = frozenset({
     TOPIC_FLOW, TOPIC_LIQUIDITY, TOPIC_FORECAST, TOPIC_CONSENSUS, TOPIC_MONITOR,
     TOPIC_REGIME, TOPIC_MACRO, TOPIC_MEMORY, TOPIC_DECISION, TOPIC_APPROVED,
     TOPIC_VETO, TOPIC_FILL, TOPIC_FUNDING, TOPIC_EQUITY, TOPIC_RISK_HALT, TOPIC_RISK_CONTROL,
-    TOPIC_LOSS_FEEDBACK, TOPIC_LOSS_REPORT,
+    TOPIC_LOSS_FEEDBACK, TOPIC_LOSS_REPORT, TOPIC_CLOSE_ALL,
 })
 
 

@@ -2355,3 +2355,222 @@ passed from inside `predator/` (149.58 s)** — `/tmp/pred-stage9-venv`
 (one existing module extended: `core/loss_analysis.py` gained the
 cumulative cap + decay, per-step cap and drift guard unchanged).
 All results synthetic where market data is involved.
+
+## 18. Stage 12 — Telegram control panel (Part 14) + prop-firm wiring (28 Nov 2026)
+
+All market results below are SYNTHETIC (hand-built ticks, planted
+edges) — no real recorded data exists yet. The v1 `telegram_ui/` is
+UNTOUCHED; the v2 panel is a separate implementation
+(`core/agents/telegram_panel.py`, stdlib only — no python-telegram-bot
+dependency, so the v1 F-01 httpx/proxy crash class cannot recur here;
+the live transport is stdlib `urllib` long-polling with proxy handling
+disabled by default).
+
+### 18.1 Command inventory (all 25 Part 14 commands + /confirm)
+
+Every command reads LIVE runtime state through
+`RuntimeStateProvider` (a `PaperRuntime` adapter). Where a source has
+no data yet the reply SAYS SO — no number is ever invented.
+
+| Command | Data source (live) |
+|---|---|
+| /start, /help | static command list + PAPER mode note |
+| /status | `report()` (mode, ticks, equity, halt, feeds) + prop-firm verdict + MEMORY rows + MACRO availability |
+| /dashboard | `report()` + skill table + today's ledger rollup + risk + feed health + prop-firm verdict |
+| /balance | `report()` equity / cash / peak / unrealized / fees / funding (+ funding status) |
+| /positions | `report()` open position + working order |
+| /performance | ledger (win rate, PF, expectancy, avg win/loss) + Stage 10 metrics + Stage 11 verdicts from the committed reports |
+| /profit | ledger realized PnL (total + today) + unrealized + fees + funding |
+| /history | ledger, last 10 closed trades |
+| /analysis | QUANT skill table + PREDICTOR consensus regime |
+| /signals | PREDICTOR `last_consensus` + ARBITER `last_decision` |
+| /market | RADAR `last_tick` (mid/bid/ask/spread) + last funding rate + feed health |
+| /opportunities | HUNTER `detector_status()` + EVALUATOR `OutcomeStore.summary()` |
+| /confidence | per-head monitor summaries (status, trusted, skill, n, n_eff, t, p, demotions) + heads over loss rate |
+| /risk | halt state, daily-loss/drawdown vs limits, loss streak + size multiplier, error counts, prop-firm verdict/breaches/news |
+| /drawdown | equity/peak/current drawdown/day-start + SURVIVOR limits + prop-firm equity/peak/verdict |
+| /exposure | open position notional + leverage vs caps (per-symbol 60% / total 150% / correlation-adjusted 100%; pairs assumed 0.85 until measured) |
+| /pause | typed `risk.control` halt (manual-halt semantics) |
+| /resume | typed `risk.control` resume (manual-resume-only) |
+| /closeall | confirm-gated: `risk.control` halt + `order.close_all` (see §18.6) |
+| /shutdown | confirm-gated: `risk.control` halt + runtime stop flag |
+| /restart | confirm-gated: `risk.control` halt + runtime restart flag |
+| /report | Stage 9 `render_text(loss.daily_report)` for the current event day |
+| /daily | ledger rollup for the current event day + loss summary |
+| /weekly | ledger rollup for the last 7 event days + per-day PnL |
+| /confirm | executes a pending one-time code (see §18.2) |
+
+### 18.2 Security proof summary
+
+- **Auth.** Authorized IDs come ONLY from `TELEGRAM_AUTHORIZED_USER_ID`
+  (comma-separated); unset/unparsable => NOBODY is authorized (fail
+  closed — proven by `test_build_panel_from_env_missing_credentials`).
+  A stranger gets NO reply and NO acknowledgement of the system
+  (`STRANGER_REPLY = None`); the test asserts silence for /dashboard,
+  /balance, /positions, /status, /help, /closeall and /confirm, and
+  asserts no system data (equity, entry price, authorized id) appears
+  in the audit entries for the attempt.
+- **Secrets.** The token lives ONLY in `TELEGRAM_BOT_TOKEN` (env); the
+  panel never holds it (the transport does), it is never logged (the
+  HTTP transport logs only the method name, never the URL), never in
+  state, never in the audit log (test asserts the audit blob contains
+  no token reference). Tests use NO token at all (MockTransport).
+- **Rate limiting.** 30 commands/user/60 s AND 10/user/command/60 s
+  (sliding windows, injectable clock). Proven: 10× /status pass, 11th
+  is rate-limited while /balance still works; 30 mixed commands pass,
+  31st is limited; the bucket refills after the window.
+- **Confirmations.** /closeall, /shutdown, /restart NEVER execute bare
+  (test asserts zero provider calls after each bare command). Codes
+  are 4 hex chars, TTL 300 s, single-use, bound to the requesting user:
+  wrong code / wrong user / expired code / reused code all fail with
+  "Invalid or expired code" and zero executions (all four proven).
+- **Audit log.** JSONL under `state/predator/telegram_audit.jsonl`
+  (gitignored runtime state): ts, ts_epoch, user_id, authorized,
+  command, args, result, detail — every attempt incl. refused
+  strangers and rate limits. Test asserts the file exists with
+  complete fields for ok / confirmation_required /
+  refused_unauthorized entries.
+- **SURVIVOR supremacy.** The panel has NO code path to an order, a
+  fill, or a sizing decision. It can only read state, publish
+  `risk.control`, publish `order.close_all`, and set the runtime
+  stop/restart flags. /pause and /resume map to the typed
+  `risk.control` halt/resume (manual-resume-only semantics preserved).
+
+### 18.3 Notifications (12b)
+
+`PanelEventBridge` translates bus messages (passive subscriber, NOT
+an agent — never registered in `build_system`, so a bridge failure
+cannot stall the tick loop): `order.fill` open/close -> entry/exit
+(incl. stop/target/time/manual_close_all reasons); `opportunity.evaluated`
+at or above the ARBITER gate (p >= 0.55, expected net return >= 1 bp)
+-> opportunity; `opportunity.candidate` of high-severity types
+(liquidation_cascade, funding_dislocation, spot_perp_divergence,
+cross_exchange_inefficiency, emerging_regime_change,
+volatility_transition) -> anomaly; `risk.halt` / `order.veto` ->
+risk warning; `loss.daily_report` -> daily report (Stage 9
+`render_text`); `note_error` -> system error. Delivery is
+`PanelNotifier`: synchronous `put` (never raises), bounded queue
+(1000, oldest dropped + counted), per-kind rate limits
+(opportunity 5/60 s, entry 10/60 s, exit 10/60 s, risk 10/60 s,
+anomaly 5/60 s, error 5/60 s, daily 1/day — over-limit dropped +
+counted), retry with backoff 1 s doubling to 60 s, failed sends
+re-queued at the FRONT (order preserved). Proven: exact message
+kinds for each event type, below-gate evaluations and routine
+detector types produce silence, 6th opportunity in a window is
+dropped + counted, other kinds unaffected, overflow drops the oldest
++ counts.
+
+### 18.4 Outage resilience (12d) — PROVEN
+
+`test_outage_mid_run_engine_keeps_trading_queue_drains`: the
+transport is killed mid-run (after the tick-71 fill) while the
+runtime keeps stepping ticks 72–80 — ticks advance (72 -> 80) while
+Telegram is down, the entry notification queues (never lost, never
+sent), and on reconnect the queue drains exactly once (one
+"SIMULATED TRADE OPENED" delivered, zero duplicates). The engine
+finishes with its position open and 1+ fills; zero crashes. The
+panel runs as an isolated asyncio task: `run_panel` catches every
+transport failure, logs, backs off (1 s doubling to 60 s) and
+retries; the notifier has its own independent retry loop. Engine
+starts WITHOUT Telegram: `build_panel_from_env` returns None when
+the token or user id is absent and `run_paper_v2.py --telegram`
+prints "telegram: not configured — running WITHOUT Telegram" and
+runs the engine alone (verified on the CLI, 28 Nov 2026).
+
+### 18.5 Prop-firm wiring (12e — Stage 11 deferred item 3, CLOSED)
+
+`run_paper_v2.py --propfirm <path>` enables the adapter; disabled by
+default (`rt.propfirm is None`, `propfirm_configured: False`).
+Wiring: `PaperRuntime` builds the `PropFirmAdapter` (rules via
+`load_rules`, MACRO provider from the runtime's MacroAgent) and sets
+it on `SurvivorAgent.propfirm`. In `_on_decision`, AFTER
+`sv.check_order` approves, the adapter's `check_order` runs on the
+approved qty × price_ref notional; only BOTH approvals emit
+`order.approved` — an adapter veto emits the same `TOPIC_VETO` the
+engine already handles. A SURVIVOR veto returns before the adapter
+is consulted (`n_checked` stays 0 — proven). The adapter sees the
+same equity stream (eager breach detection on `TOPIC_EQUITY`) and the
+same fills (`TOPIC_FILL` -> `note_fill` / `note_close_pnl`). Its
+state persists as `core_propfirm_<name>` in the state store (relay
+proven: n_checked/n_blocked/blocked_trades survive a restart).
+Evidence (SYNTHETIC, hand-built ticks, planted edge): tight
+per-symbol cap 50% blocks the SURVIVOR-approved 6.0 order (notional
+~$600 vs $500 budget) — 0 trades, 0 fills, `n_checked=1,
+n_blocked=1`, veto reason names the per-symbol cap; the EXAMPLE
+template passes the same order (60% < 100% cap) — 1 trade, target
+close, `n_blocked=0`, challenge verdict `failed` only on the 1-day
+consistency property (one winning day = 100% of profit), not on any
+order the adapter blocked. `report()` gains `propfirm` (challenge
+status) + `propfirm_configured` + `shutdown_requested` /
+`restart_requested`.
+
+### 18.6 Close-all path (and a measured bus-ordering fact)
+
+`/closeall` (confirmed) publishes `risk.control` halt FIRST, then
+`order.close_all` (new topic, `messages.py`). EXECUTION records the
+request and, on the next snapshot tick, cancels the working order and
+closes the open position through `_close_position` — the SAME
+`acct.close` + `order.fill` code as a stop/target/time exit (the
+inline close block was refactored into that single helper, no
+behaviour change to the existing exits), so SURVIVOR / ARBITER /
+LOSS see the close exactly as any other exit (ledger reason
+`manual_close_all`; SURVIVOR's position book is flat afterwards —
+proven on the real runtime). A close is risk-reducing, not a new
+position, so it needs no SURVIVOR approval; the halt first is what
+stops a new entry opening meanwhile. MEASURED: the bus delivers a
+round's messages CONCURRENTLY (`orchestrator.pump` gathers them), so
+a close request published just before a tick may be processed after
+that tick's snapshot — the close lands within the next couple of
+market ticks, not guaranteed on the very next one. The panel replies
+say "within the next couple of market ticks" and the test steps two
+ticks. The close-request flag itself is in-memory only by design: the
+accompanying `risk.control` halt DOES persist, so a relay restart can
+open nothing new; the operator re-issues the close if the restart
+lands first (documented in the code).
+
+### 18.7 Bugs found en route (fixed, not worked around)
+
+1. **Busy-loop poll starvation (real).** `run_panel` with a
+   fast-returning transport (MockTransport) spun `poll()` with no
+   sleep and starved the engine task — the debug run printed nothing
+   in 40 s. Fixed with a 0.05 s idle sleep when a poll returns no
+   updates (the real long-poll blocks server-side, so this costs
+   nothing in production). The outage test was also shortened (ticks
+   0–80 instead of 0–129) so it proves the same property faster.
+2. **Close-all intra-tick ordering (measured, §18.6).** The first
+   version of the closeall test stepped one tick and found the
+   position still open — concurrent bus delivery, not a panel bug.
+   Documented + test allows two ticks.
+3. **Test-driver `_RuntimeStop` leak (test-only).** The manual tick
+   driver called `_step_tick` directly, so the shutdown flag raised
+   out of the driver instead of being caught by `run()`; the driver
+   now catches it and stops cleanly.
+
+### 18.8 Test evidence
+
+New `predator/tests/test_telegram_stage12.py`: 32 tests — all 25
+commands return real data (from a canned state built from an actual
+PaperRuntime lifecycle report: 1 trade, target close, entry
+100.025); missing-source honesty (no trades / no consensus / no tick
+=> explicit "no data" replies); auth (stranger silence + audit,
+env parsing, missing-credentials None); rate limits (per-command,
+per-user, refill); confirmations (bare never executes, confirmed
+executes, single-use/user-bound/expiring); audit log persistence +
+fields; notifications (translation matrix, gate silence, rate-limit
+counts, overflow); outage resilience (12d, §18.4); real-runtime
+control (pause/resume/closeall incl. `manual_close_all` ledger
+reason + SURVIVOR book flat; shutdown flag stops after the current
+tick); prop-firm wiring (block / pass / never-unblock-veto /
+disabled-by-default / relay persistence); provider reads on a real
+runtime (skill table, feed health, loss summary, market snapshot).
+**Full suite: 344 passed from the repo root (153.24 s) AND 344 passed
+from inside `predator/` (150.31 s)** — `/tmp/pred-stage9-venv`
+(Python 3.12.3, pytest 9.2.0), 28 Nov 2026. Breakdown: 312 Stage
+1–11 + 32 new Stage 12. No regressions, no existing test touched
+(three existing modules extended additively: `messages.py` gained
+`TOPIC_CLOSE_ALL`; `execution_agent.py` gained the close-all request
++ the shared `_close_position` helper; `survivor_agent.py` gained
+the optional post-SURVIVOR prop-firm gate; `paper_runtime.py` gained
+the `--propfirm` wiring, shutdown/restart flags and the prop-firm
+report section). Also 32/32 with hostile bracketed-IPv6 `no_proxy`
+set. All results synthetic where market data is involved.

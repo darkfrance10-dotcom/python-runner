@@ -81,6 +81,13 @@ class SurvivorAgent(Agent):
         # streak. It is identically 1.0 (losses never raise size) and
         # check_order enforces 0 < m <= 1; None means "no loss agent".
         self.loss_source = None
+        # Stage 12 — prop-firm adapter (Part 13, wired by the runtime
+        # only when a config file is provided; None = disabled). It sits
+        # AFTER SURVIVOR in _on_decision: an order is approved only when
+        # BOTH approve; a SURVIVOR veto is passed through verbatim and
+        # the adapter never unblocks it. The adapter never sizes,
+        # places, or closes an order — it gates NEW positions only.
+        self.propfirm = None
         if store is not None:
             self._load()
 
@@ -224,6 +231,15 @@ class SurvivorAgent(Agent):
         if msg.topic == TOPIC_EQUITY:
             self.update_equity(float(p["equity"]), ts=float(p.get("ts", 0.0)))
             self.peak = max(self.peak, float(p.get("peak", self.equity)))
+            # Stage 12 — prop-firm adapter sees the same equity stream
+            # (its drawdown breaches are detected here, eagerly, not
+            # only when an order is attempted — like SURVIVOR's halt).
+            if self.propfirm is not None:
+                new_breaches = self.propfirm.update_equity(
+                    float(p["equity"]), ts=float(p.get("ts", 0.0)))
+                for b in new_breaches:
+                    log.warning("prop-firm breach latched: %s (%s)",
+                                b["rule"], b["detail"])
             return
         if msg.topic == TOPIC_FEED_HEALTH:
             for _sym, feed in (p.get("feeds") or {}).items():
@@ -238,6 +254,19 @@ class SurvivorAgent(Agent):
                             int(p.get("side", 0)), float(p.get("qty", 0.0)),
                             float(p.get("price", 0.0)),
                             kind=str(p.get("kind", "open")))
+            # Stage 12 — prop-firm adapter tracks the same fills (open
+            # notionals for the position limits, closes + realized PnL
+            # for trading-days / consistency).
+            if self.propfirm is not None:
+                self.propfirm.note_fill(
+                    str(p.get("symbol", "BTCUSDT")),
+                    int(p.get("side", 0)), float(p.get("qty", 0.0)),
+                    float(p.get("price", 0.0)),
+                    kind=str(p.get("kind", "open")),
+                    ts=float(p.get("ts", 0.0)))
+                if str(p.get("kind", "")) == "close" and p.get("pnl") is not None:
+                    self.propfirm.note_close_pnl(
+                        float(p.get("ts", 0.0)), float(p["pnl"]))
             self.save()
             return
         if msg.topic == TOPIC_RISK_CONTROL:
@@ -283,6 +312,26 @@ class SurvivorAgent(Agent):
                       ts=ts, correlation_id=msg.correlation_id)
             self._check_halt_transition(ts=ts)
             return
+        # Stage 12 — prop-firm gate AFTER SURVIVOR (Part 13 wiring).
+        # An order is approved only when BOTH approve. A SURVIVOR veto
+        # above is passed through verbatim (this code never runs then);
+        # an adapter veto here emits the same TOPIC_VETO the engine
+        # already handles — EXECUTION never sees an order.approved.
+        if self.propfirm is not None:
+            pf = self.propfirm.check_order(
+                result, str(p.get("symbol", "BTCUSDT")),
+                float(result["qty"]) * price, ts, equity=self.equity)
+            if not pf["approved"]:
+                reason = pf["veto_reason"] or "prop-firm rules"
+                self.emit(TOPIC_VETO, {"symbol": p.get("symbol", "BTCUSDT"),
+                                       "ts": ts, "action": p["action"],
+                                       "reason": f"prop-firm: {reason}",
+                                       "equity": self.equity,
+                                       "peak": self.peak,
+                                       "veto_details": pf["reasons"]},
+                          ts=ts, correlation_id=msg.correlation_id)
+                self._check_halt_transition(ts=ts)
+                return
         qty = result["qty"]
         stop_dist = abs(price * sl_bps / 1e4) if price else 0.0
         self.emit(TOPIC_APPROVED, {
