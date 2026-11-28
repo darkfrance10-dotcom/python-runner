@@ -2105,6 +2105,6 @@
     "The example rule values are EXAMPLES (see config/propfirm_example.yaml). A real challenge needs the firm's current official rules loaded as config.",
     "The synthetic run spans a single event-time day (12000 ticks < 86400 s at 1 tick = 1 s), so the minimum-trading-days rule cannot be met on this data \u2014 that is a property of the synthetic run's length, not of the rule. The same one-day span makes the consistency rule bind trivially (all profit falls on one day) in the sizing-compatible variant.",
     "Foregone profit = sum of the PnL of trades the rules blocked (what the unfiltered run made on them), measured on the same data \u2014 the cost of the rules, not a forecast.",
-    "runner wall time: 1.7 s"
+    "runner wall time: 1.5 s"
   ]
 }

@@ -588,10 +588,10 @@
     "promoted": false,
     "n": 4970,
     "live_skill": 0.1142,
-    "shadow_skill": -0.7926,
-    "margin": -0.9068,
-    "reason": "shadow margin -0.9068 on n=4970 does not clear the bar (margin > 0.01, n >= 100) \u2014 do not promote",
-    "offset": -4.7491
+    "shadow_skill": 0.2121,
+    "margin": 0.0979,
+    "reason": "shadow beats live by +0.0979 (> 0.01) on n=4970 matured labels \u2014 promote \u2014 measured win on SYNTHETIC labels only; NOT promoted in production (real-data OOS confirmation required, Stage 9 \u00a715.7)",
+    "offset": -0.5
   },
   "retune": {
     "verdict": "NO_CHANGE",
@@ -685,6 +685,6 @@
     "OOS metrics: {'n_trades': 158, 'win_rate': 0.7722, 'profit_factor': 3.2767, 'expectancy': 3.3492, 'avg_win': 6.2427, 'avg_loss': -6.4565, 'net_pnl': 529.1704, 'max_drawdown': 0.0323, 'max_drawdown_source': 'equity_curve', 'sharpe_trade': 0.591, 'sortino_trade': 0.3288, 'fees': 262.442, 'slippage': 163.3293, 'turnover': 656284.79, 'exposure': 2.0769, 'costs_known': True, 'calibration': {'n': 2370, 'base_rate': 0.4679, 'brier': 0.1953, 'brier_base': 0.249, 'skill': 0.2154}, 'false_positive_rate': 0.1221, 'opportunity_capture_rate': None}",
     "No zero-cost backtest: every trade carries two-leg taker fees + slippage vs the fill-tick mid (see _enrich_trades).",
     "90% win-rate objective: investigated, not forced \u2014 the pooled win rate is reported next to expectancy and max drawdown in the headline; a high win rate with catastrophic losses would fail the report, not pass it.",
-    "runner wall time: 38.2 s"
+    "runner wall time: 36.3 s"
   ]
 }

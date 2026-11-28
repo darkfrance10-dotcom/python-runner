@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 state/predator/raw/
 state/predator/*.db*
+state/predator/telegram_audit.jsonl

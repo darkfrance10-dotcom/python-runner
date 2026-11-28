@@ -92,9 +92,11 @@ class ExecutionAgent(Agent):
         # pending request is executed on the NEXT snapshot tick, through
         # the same close path as a stop/target exit (never instantly
         # mid-tick: a close needs the tick's book for the exit price).
-        # In-memory only by design: the accompanying risk.control halt
-        # DOES persist, so a relay restart can open nothing new; the
-        # operator re-issues the close if the restart lands first.
+        # Stage 13: the request PERSISTS in the execution state
+        # (state_dict / _load), so a relay restart between the request
+        # and the next tick still closes the position on reload. The
+        # accompanying risk.control halt also persists, so nothing new
+        # can open in the meantime either way.
         self._close_requested: dict | None = None
         self.rejected_forgeries = 0
         self.fills: list[dict] = []
@@ -138,6 +140,7 @@ class ExecutionAgent(Agent):
                 "funding_unavailable": self.engine.funding.unavailable,
                 "funding_payments_log": list(self.engine.funding.payments),
                 "working": working,
+                "close_requested": self._close_requested,
                 "impact_window": dict(self.engine._impact),
                 "fills": list(self.fills),
                 "next_order_seq": self._next_order_seq(),
@@ -223,6 +226,7 @@ class ExecutionAgent(Agent):
             self.engine._impact = {str(k): float(v)
                                    for k, v in d.get("impact_window", {}).items()}
             self.fills = list(d.get("fills", []))
+            self._close_requested = d.get("close_requested")
             self.rejected_forgeries = int(d.get("rejected_forgeries", 0))
             self._order_seq = itertools.count(
                 max(1, int(d.get("next_order_seq", 1))))
@@ -296,6 +300,8 @@ class ExecutionAgent(Agent):
         ARBITER / LOSS all see the close fill exactly as they see any
         other exit. Returns the pre-close state for the reply."""
         self._close_requested = {"actor": actor, "reason": reason}
+        self.save()  # Stage 13: the request survives a relay restart —
+        # on reload the close executes on the next snapshot tick.
         return self.close_all_status()
 
     def close_all_status(self) -> dict:
@@ -450,6 +456,8 @@ class ExecutionAgent(Agent):
             self._close_position(tick, symbol, "manual_close_all",
                                  msg.correlation_id)
             self._close_requested = None
+            self.save()  # Stage 13: persist the cleared flag, so a
+            # relay reload does not re-execute an already-served close.
         # 2) manage the open position (stop / target / time exit).
         if self.acct.pos is not None:
             pos = self.acct.pos

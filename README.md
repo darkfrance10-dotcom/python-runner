@@ -99,9 +99,11 @@ jamais dans la chaîne live v1). Lancement du paper runtime :
 cd predator && python run_paper_v2.py --mode synthetic --ticks 1500
 ```
 
-Voir `predator/README.md` (section v2), `predator/DEVELOPMENT_STATUS.md`
-et `predator/AUDIT.md`. Stage 8 DONE (28 nov. 2026) : runtime papier
-intégré, 3 modes (synthetic / recorded / live), persistance prouvée
-exacte entre relais, GTC expiry, funding + data_ok + error-count wiring,
-enregistreur live démarré. Tests : 240/240 verts. Tout résultat de
-marché reste SYNTHÉTIQUE tant qu'aucune donnée réelle n'est enregistrée.
+Voir `predator/README.md` (section v2 : install, lancement, Telegram,
+prop-firm, backtest + re-tune), `predator/ARCHITECTURE.md` (vue
+d'ensemble, inventaire modules/agents, sécurité, persistance, config),
+`predator/DEVELOPMENT_STATUS.md` et `predator/AUDIT.md`. Stage 13 DONE
+(28 nov. 2026) : hardening + docs, 350/350 tests verts (fresh venv,
+des deux invocations). Tout résultat de marché reste SYNTHÉTIQUE tant
+qu'aucune donnée réelle n'est enregistrée ; aucune fusion vers `main`
+sans décision du parent.

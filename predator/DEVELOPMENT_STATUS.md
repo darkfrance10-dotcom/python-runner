@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~21:00 CET — Stage 12 DONE (Telegram control panel, 344/344 green).
+Last update: 28 Nov 2026 ~21:00 CET — Stage 13 DONE (hardening + docs, 350/350 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -1499,6 +1499,150 @@ urllib long-polling).
   describe it, not build it. The prop-firm adapter is wired into the
   runtime, closing the last Stage 11 deferred item.
 
+## Stage 13 — Hardening + docs (Parts 15 + 18) — DONE (28 Nov 2026)
+
+Final stage. No live run, no merge to main, no wiring of the v2
+runtime into the never-stop chain. Full evidence: `predator/AUDIT.md`
+§19; architecture: `predator/ARCHITECTURE.md` (new).
+
+### 13a. Final hardening pass — DONE
+- **Fresh-venv full suite (both invocations).** Venv built from
+  `predator/requirements.txt` at `~/workspace/pred-stage13-venv`
+  (Python 3.12.3, pytest 9.2.0 — not a reused `/tmp` venv):
+  **344/344 green from the repo root (142.52 s) AND 344/344 from
+  inside `predator/` (143.68 s)** on the pre-Stage-13 code; **350/350
+  both invocations** after the 6 new Stage 13 tests — root 199.20 s,
+  inside `predator/` 284.27 s (VM-throttle-inflated wall time; same
+  350 tests, zero failures). No test weakened.
+- **Secrets scan — clean (zero hits).** BotFather token shapes,
+  secret assignments, PEM markers across `predator/` + workflows +
+  config. Only allowed occurrences: env-var names
+  (`TELEGRAM_BOT_TOKEN` etc., read via `os.environ.get`, never
+  assigned) and clearly-fake test values (`"SECRET"`,
+  `"fake-token-for-test-only"`, `"123456:" + "A" * 35` built at
+  runtime). `.env.example` token value verified placeholder-shaped
+  (no digits, no colon). **Finding fixed: the Telegram audit log was
+  NOT gitignored** (Stage 12 claimed it was; `git check-ignore`
+  proved otherwise) — now in `.gitignore`, enforced by test.
+- **Dependency audit.** All 7 requirements used (see AUDIT.md §19.3);
+  none unused. v2 Telegram panel verified stdlib-only (urllib
+  long-polling — no python-telegram-bot, no F-01 crash class).
+  All deps are `>=` minimums with no lockfile (F-19, still open —
+  a lock belongs on the deployment runner, recorded not fixed).
+- **Launch-command end-to-end check (clean state dirs, fresh venv).**
+  Synthetic 1500 ticks exit 0 (0 trades, equity 1000.0 — the
+  untrusted QUANT path correctly does not trade on the synthetic
+  edge); recorded 130 s replayed twice, identical; relay 86 + 44
+  (skip 86) exit 0; `--telegram` with no env vars prints "not
+  configured — running WITHOUT Telegram", exit 0; `--propfirm`
+  example exit 0; `TRADING_MODE=LIVE` exits 1 with `RuntimeError:
+  Live trading is not implemented. PAPER only.` Backtest runners
+  regenerate both committed reports, exit 0.
+- **Report regeneration finding (recorded, not hidden).** The
+  regenerated `stage10_report.json` flips the shadow-head verdict:
+  shadow +0.2121 vs live +0.1142 (margin +0.0979, offset clamped at
+  −0.5) vs the committed pre-bound −0.7926 / −4.7491. Cause: the
+  Stage 11 ±0.5 SafeUpdater bound — the bound works as intended.
+  Promotion policy UNCHANGED: synthetic-only, needs real-data OOS
+  confirmation. Do not cite +0.0979 as a live edge.
+- **Open-item decisions.** FIXED: close-request flag persistence
+  (now in `core_execution_<name>` state, relay-proven by test —
+  incl. saving the cleared flag after a served close) + audit-log
+  gitignore. DECIDED: signed-approval scheme NOT implemented — the
+  bus is in-process/in-memory, every producer is in the same process
+  under the same operator, so a same-process key adds zero security;
+  the guarantee is structural (only `survivor_agent.py:341` ever
+  emits `survivor_approved: True`, grep-verified) + flag gate +
+  veto tests. Revisit trigger: bus ever crossing a process/network
+  boundary or accepting external order input. DEFERRED with reasons:
+  multi-day prop-firm validation; real-firm rules loading; OOD
+  swap-in in the LOSS agent; trust-gate re-tune / real-data run;
+  assumed 0.85 correlation; uncalibrated impact kappa (10 bps);
+  MEMORY linear-scan index past ~100k rows; walk-forward fold
+  instability diagnosis; perps re-test (needs a new
+  collinearity-capable learner — rejected in Stage 10, don't redo);
+  no funding timer; per-adapter→head `data_ok` mapping;
+  multi-symbol support; ARBITER cannot yet request limit/TWAP
+  orders; no lockfile. (Full list: `ARCHITECTURE.md` §10.)
+
+### 13b. Documentation (Part 18 deliverables) — DONE
+- `predator/ARCHITECTURE.md` (new): system overview (text diagram:
+  adapters → DataLayer → agents → ARBITER → SURVIVOR → [PropFirm] →
+  execution → ledger), module inventory (every module, one line),
+  agent inventory (13 agents + 23 topics), decision + risk flow,
+  persistence map (what survives a 6 h relay and where),
+  configuration reference (every env var + config file, defaults,
+  PAPER-only guard), known limitations + honest open items.
+- `predator/README.md`: fresh-clone install (venv, requirements,
+  env vars), launch commands (synthetic / recorded / live-operator),
+  Telegram setup (env vars only, no token in repo), prop-firm config
+  usage, backtest + re-tune procedure, test-suite instructions.
+  Root `README.md` v2 section updated to reference the new docs and
+  the Stage 13 result.
+- `predator/AUDIT.md`: §19 (hardening results, secrets scan,
+  dependency audit, launch-check evidence, open-item decisions incl.
+  the signed-approval verdict, shadow-head flip).
+
+### 13c. Tests — DONE
+- New `predator/tests/test_hardening_stage13.py`: 6 tests
+  (close-request relay ×3, secrets scan, `.env.example` placeholder
+  check, audit-log gitignore check). All pass. Tests are
+  cwd-independent and proxy-proof. Full suite: **350 passed from the
+  repo root (199.20 s) AND 350 passed from inside `predator/`
+  (284.27 s, VM-throttle-inflated)** — fresh venv, 28 Nov 2026. Breakdown: 344 Stage 1–12 + 6 new Stage 13. No
+  regressions. All results synthetic where market data is involved.
+
+### Stage 13 — what remains / deferred
+- Everything in the "what remains" list below. Stage 13 fixed the
+  two small safe items it could (close-request persistence, audit-log
+  gitignore) and decided the signed-approval question explicitly.
+  The remaining work is operational (live recording run, real-data
+  re-tune, real-firm rules) or research (fold-instability diagnosis,
+  collinearity-capable learner, MEMORY index) — none of it is a
+  Stage 13 code fix, and none of it was silently dropped.
+
+## Merge-readiness assessment (Stage 13, for the parent)
+
+**What is proven.** The complete PAPER system is implemented and
+hardened: 13 stages, 350/350 tests green in a fresh venv from both
+invocations, secrets scan clean (and now enforced by test),
+dependency audit done, every documented launch command verified
+end to end (synthetic + recorded + relay + Telegram-degraded +
+prop-firm + LIVE refusal), relay persistence proven exact, SURVIVOR
+supremacy proven on every approval path, Telegram panel complete
+with security properties and outage proof. Docs are complete
+(ARCHITECTURE.md, README install/launch, DEVELOPMENT_STATUS,
+AUDIT §19). The v1 live bot on `main` was never touched.
+
+**What is NOT proven.** No real recorded data exists; no live run
+has ever been made (no live Telegram session either); every
+performance number is SYNTHETIC (planted edge, seeds 1/2). The
+trust gate has never been re-tuned on real data and the real QUANT
+path essentially never trades on the synthetic edge. The 90%
+win-rate objective is NOT met (0.65 pooled walk-forward). Walk-forward
+fold instability is undiagnosed (fold 2: 5 trades; folds 2–3
+negative). Correlation 0.85 is assumed, impact kappa 10 bps
+uncalibrated, queue position an approximation. The shadow-head
+"win" (+0.0979) is synthetic-only and promotes nothing.
+
+**What the parent/operator must do before any merge to main:**
+1. Review this Stage 13 report + `ARCHITECTURE.md` §8/§10 and the
+   open-item decisions (esp. the signed-approval verdict).
+2. Decide the live recording run: `cd predator &&
+   python run_paper_v2.py --mode live` (operator-only) to start
+   accumulating `state/predator/raw/` — the blocking step for all
+   real-data work.
+3. After recordings accumulate, run the trust-gate re-tune
+   (`python run_backtest_stage10.py --retune-only`) and decide
+   explicitly whether the gate changes; do NOT weaken it to make
+   the system trade.
+4. Load a real firm's published rules (if a prop-firm deployment is
+   wanted) after checking its current official docs; set
+   `source`/`source_date`.
+5. Only then decide the merge. The merge itself is a parent decision
+   — this stage deliberately does NOT merge, and the v2 runtime is
+   NOT wired into the never-stop chain.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -1513,7 +1657,7 @@ urllib long-polling).
 10. **Backtesting (Part 12)** — DONE (28 Nov 2026, see below — full framework: walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards, regime split, shadow head, trust-gate re-tune procedure; re-tests Hawkes/CUSUM/PerpsPrior/perps/collinear learner; 287/287 green).
 11. **Prop-firm adapter (Part 13)** — DONE (28 Nov 2026, see above — configurable risk-rules adapter after SURVIVOR, SafeUpdater cumulative-offset bound ±0.5, backtest validation vs the Stage 10 framework; example template only, no real firm's rules claimed; 312/312 green).
 12. **Telegram (Part 14)** — DONE (28 Nov 2026, see below — full command list on live runtime state, real-time notifications, auth/rate-limit/confirmation/audit security, outage-proof panel, prop-firm adapter wired into the runtime; 344/344 green).
-13. **Hardening + docs (Parts 15, 18)** — tests green, install instructions, launch command, architecture docs.
+13. **Hardening + docs (Parts 15, 18)** — DONE (28 Nov 2026, see below — fresh-venv green suite 350/350 both invocations, secrets scan clean + enforced by test, dependency audit, launch commands verified end to end, close-request flag persisted, signed-approval scheme decided NOT implemented with the trigger for revisiting, ARCHITECTURE.md + README install/launch docs + merge-readiness assessment; 350/350 green).
 
 ## State / continuation
 

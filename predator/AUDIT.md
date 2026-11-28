@@ -2574,3 +2574,241 @@ the optional post-SURVIVOR prop-firm gate; `paper_runtime.py` gained
 the `--propfirm` wiring, shutdown/restart flags and the prop-firm
 report section). Also 32/32 with hostile bracketed-IPv6 `no_proxy`
 set. All results synthetic where market data is involved.
+
+---
+
+## 19. Stage 13 — Hardening + docs (Parts 15 + 18) (28 Nov 2026)
+
+Final stage. No live run, no merge to main, no wiring of the v2
+runtime into the never-stop chain. All numbers below are measured in
+this stage unless marked SYNTHETIC.
+
+### 19.1 Full suite in a fresh venv (both invocations)
+
+Venv built from `predator/requirements.txt` (NOT a reused `/tmp`
+venv — earlier stages lost `/tmp` venvs to resets):
+`~/workspace/pred-stage13-venv` (Python 3.12.3, pytest 9.2.0).
+Resolved: numpy 2.5.5, python-telegram-bot 22.8, python-dotenv 1.2.4,
+websockets 17.4, aiohttp 3.14.5, pytest-asyncio 1.5.0.
+
+| Run | Command | Result |
+|---|---|---|
+| Root, pre-Stage-13 code | `python -m pytest predator/tests/ -q` (repo root) | **344 passed, 142.52 s** |
+| Inside `predator/`, pre-Stage-13 code | `python -m pytest tests/ -q` | **344 passed, 143.68 s** |
+| New Stage 13 tests only | `pytest tests/test_hardening_stage13.py -q` | **6 passed, 0.48 s** |
+| Root, final code | `python -m pytest predator/tests/ -q` | **350 passed, 199.20 s** |
+| Inside `predator/`, final code | `python -m pytest tests/ -q` | **350 passed, 284.27 s** (VM-throttle-inflated; the pre-Stage-13 inside run was 143.68 s) |
+
+(Final-run times recorded in `DEVELOPMENT_STATUS.md` Stage 13.)
+No test was weakened. One test bug found and fixed in the new file
+itself (not the product): the no-position close test built an
+`ExecutionAgent` with no bus, and the snapshot handler emits
+`account.equity` — `RuntimeError: execution: no bus attached`. The
+test now attaches a `MessageBus`, as the other relay test does.
+
+### 19.2 Secrets scan (whole tree + workflows + config)
+
+`grep -rniE` for BotFather token shapes (`[0-9]{9}:[A-Za-z0-9_-]{30,}`),
+secret assignments (`api_key|password|private_key|client_secret =
+"..."`), and PEM private-key markers, across `predator/` (`.py`,
+`.md`, `.txt`, `.yaml`, `.json`, `.example`) + `.github/workflows/` +
+`predator/config/`: **zero hits.**
+
+Allowed occurrences, listed explicitly (the scan test allowlists
+exactly these shapes):
+
+- Env-var NAMES only: `TELEGRAM_BOT_TOKEN` (15 occurrences),
+  `TELEGRAM_AUTHORIZED_USER_ID` (15), `TRADING_MODE` (10),
+  `LIVE_TRADING_ENABLED` (12), `INITIAL_CAPITAL` (5),
+  `PROPFIRM_*` (4), `BINANCE_*` (6) — all read via
+  `os.environ.get(...)`, never assigned a value.
+- `.env.example`: `TELEGRAM_BOT_TOKEN=<placeholder>` — verified by
+  inspection (no digits, no colon, 31 chars, placeholder-shaped);
+  cannot be a real BotFather token. Unchanged since the Stage 0
+  audit, which also found placeholders only.
+- Clearly-fake test values: `"SECRET"` (redaction assertion in
+  `test_core.py`), `"fake-token-for-test-only"`
+  (`test_telegram_stage12.py`), `"123456:" + "A" * 35` built at
+  runtime in `test_core.py` / `test_data_layer.py` (never a literal
+  token — 6 digits, not 9, so it does not match the token shape).
+- Workflow files: only `${{ github.token }}` / `${{ secrets.* }}`
+  references and the comment "aucun secret requis" — no literal secret.
+
+**Finding (fixed): the Telegram audit log was NOT gitignored.**
+Stage 12 claimed `state/predator/telegram_audit.jsonl` was gitignored;
+`git check-ignore` proved otherwise — `.gitignore` covered only
+`state/predator/raw/` and `state/predator/*.db*`. The log (user ids +
+command history) was committable. Fixed: the line is now in the repo
+`.gitignore`, and `test_telegram_audit_log_is_gitignored` enforces it.
+The scan itself is now a test (`test_no_secrets_in_tree` +
+`test_env_example_token_is_placeholder_not_real`), so a future commit
+cannot smuggle a token in.
+
+### 19.3 Dependency audit (`predator/requirements.txt`)
+
+| Dependency | Used by | Verdict |
+|---|---|---|
+| `python-telegram-bot>=21` | v1 `telegram_ui/` only (live bot on `main`) | Used (v1). v2 panel is stdlib-only — the F-01 httpx/proxy crash class cannot recur in v2 (panel imports: asyncio, json, logging, os, secrets, time, urllib, collections, datetime, pathlib — stdlib only, verified). |
+| `python-dotenv>=1.0` | v1 `config.py` `.env` loading (optional import, try/except) | Used (v1). |
+| `pytest>=8` | test runner | Used. |
+| `numpy>=1.26` | `core/calibration.py`, `core/regime.py` (+ v1 HMM/features) | Used. |
+| `websockets>=12` | adapters (lazy import), probes, live check, v1 market data | Used. |
+| `aiohttp>=3.9` | adapter REST transport (lazy import in `data/adapters/base.py`) | Used. |
+| `pytest-asyncio>=0.23` | `@pytest.mark.asyncio` in `test_data_layer.py` | Used. |
+
+All seven are used; none is unused. All carry `>=` minimums with no
+lockfile (audit F-19, still open): pinning exact versions is
+operator/CI work — a `requirements.lock` generated on the deployment
+runner. Recorded, not fixed here, because a lock generated on this VM
+would not be the deployment runner's lock.
+
+### 19.4 Launch-command end-to-end check (clean state dirs, fresh venv)
+
+Driver: `/tmp/stage13_launch.py` (builds a 130 s synthetic Stage 1
+JSONL recording: 261 events = 130 books + 130 trades + 1 Funding).
+State dirs under `/tmp/stage13-launch/` (fresh, never reused).
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `run_paper_v2.py --mode synthetic --ticks 1500` | exit 0; `trades=0 fills=0 equity=1000.0 drawdown=0.0 halted=False` |
+| 2 | `run_paper_v2.py --mode recorded --recording rec.jsonl` (run A) | exit 0; same line as #1 |
+| 3 | Same, run B (fresh state dir) | exit 0; identical line — deterministic replay |
+| 4 | Relay: `--ticks 86`, then `--ticks 44 --skip 86` (same state dir) | exit 0 both; same line — relay resumes cleanly |
+| 5 | `--mode synthetic --ticks 200 --telegram` (no env vars) | exit 0; `telegram: not configured — running WITHOUT Telegram` + warning log; engine runs |
+| 6 | `--mode synthetic --ticks 200 --propfirm config/propfirm_example.yaml` | exit 0; same line |
+| 7 | `TRADING_MODE=LIVE LIVE_TRADING_ENABLED=true ... --ticks 10` | **exit 1**; `RuntimeError: Live trading is not implemented. PAPER only.` (from `core/config.py:__post_init__`) |
+| 8 | `run_backtest_stage10.py` | exit 0 (36.3 s); `stage10_report.json` regenerated |
+| 9 | `run_backtest_stage11.py` | exit 0 (1.5 s); `stage11_report.json` regenerated |
+
+The 0-trade synthetic runs are the honest baseline, not a failure:
+the real QUANT path is untrusted on the synthetic edge (Stage 8
+§14.7 — skill swings −0.10…+0.31, `trusted()` flaps), so the gate
+correctly keeps the engine flat at $1000.00. Lifecycle/relay proofs
+with actual trades live in the Stage 8/12 tests (injected-consensus
+pattern); the gate was NOT weakened for this check. Live mode was NOT
+run in this stage (operator decision — no live run, no live Telegram
+session).
+
+### 19.5 Backtest report regeneration — shadow-head flip (recorded, not hidden)
+
+Regenerating `stage10_report.json` with the current code changed the
+shadow-head section versus the committed Stage 10 report:
+
+| Field | Committed (Stage 10) | Regenerated (Stage 13) |
+|---|---|---|
+| `live_skill` | +0.1142 | +0.1142 (unchanged) |
+| `shadow_skill` | −0.7926 | **+0.2121** |
+| `margin` | −0.9068 | **+0.0979** |
+| `offset` | −4.7491 | **−0.5** |
+| verdict | DO NOT PROMOTE | "shadow beats live by +0.0979 … promote — measured win on SYNTHETIC labels only; NOT promoted in production (real-data OOS confirmation required, Stage 9 §15.7)" |
+
+Cause: the Stage 11 SafeUpdater cumulative-offset bound (±0.5).
+The Stage 10 run predates the bound, so the shadow walked to
+−4.7491 and lost decisively; with the bound it clamps at −0.5 and
+beats live by +0.0979 on the same synthetic labels. **The bound
+works as intended — and the flip is itself the evidence.** The
+regenerated report is kept (it is the current code's truth; the
+Stage 10 numbers stay in §16 as the historical pre-bound
+measurement). Promotion policy is UNCHANGED: a synthetic-only win
+promotes nothing; promotion requires real-data OOS confirmation
+(Stage 9 §15.7). Do not cite the +0.0979 margin as a live edge.
+`stage11_report.json` changed only in the wall-time note (1.7 s →
+1.5 s). No Stage 10 test asserts the old shadow numbers (the suite
+stays green on the regenerated reports).
+
+### 19.6 Open-item decisions (Stage 13)
+
+**FIXED (small and safe):**
+
+1. **Close-request flag persistence** (Stage 12 deferred item).
+   `ExecutionAgent.state_dict()` now carries `close_requested` and
+   `_load()` restores it; `request_close_all()` saves immediately, and
+   the snapshot handler saves again after clearing the flag (the
+   pre-fix code saved inside `_close_position` BEFORE the flag was
+   cleared, so a crash between close and clear would have re-executed
+   an already-served close — harmless, now tidy). Proven by three new
+   tests: flag survives a relay; position open + request + reload +
+   next snapshot tick → closed via `manual_close_all` (qty 2.0, same
+   ledger path as a stop exit); request with no position is a harmless
+   no-op that clears itself. A second reload after a served close
+   finds no pending request.
+2. **Telegram audit log gitignore** (see §19.2).
+
+**DECIDED — signed-approval scheme: NOT implemented.**
+The bus is in-process and in-memory; every producer (the 13 agents
+and the panel bridge) runs in the same process under the same
+operator. A forged `survivor_approved: True` can only come from code
+already inside that process, which could call the execution code
+directly — a signature whose key lives in the same process adds key
+management and zero security. The guarantee rests instead on the
+structural property (only `survivor_agent.py:341` ever emits the flag
+— grep-verified in this stage), the single-entry-point flag gate in
+`ExecutionAgent` (forged approvals counted in `rejected_forgeries`),
+and the veto tests on every approval path — sufficient for this
+deployment model. **Trigger for revisiting:** if the bus ever crosses
+a process or network boundary, or accepts order input from outside
+the process, a signed-approval scheme becomes mandatory before that
+deployment ships. Documented in `ARCHITECTURE.md` §5.
+
+**DEFERRED (with reasons — unchanged from earlier stages):**
+
+- Multi-day prop-firm validation: needs a multi-day backtest or real
+  recordings; the synthetic run spans one event-time day.
+- Real-firm rules loading: operator work (check current official
+  docs, set `source`/`source_date`); no firm named as permitting
+  automated trading.
+- OOD swap-in in the LOSS agent: wiring exists and is tested; the
+  runtime swap waits for real entries in volume.
+- Trust-gate re-tune / real-data run: no live run ever made; the
+  procedure is written and exercised on synthetic ticks only. The
+  gate was NOT weakened. Operator/parent decision.
+- Assumed 0.85 correlation; uncalibrated impact kappa (10 bps);
+  queue position an approximation: all need real fills / real data.
+- MEMORY linear-scan index past ~100k rows: per-tick cost grows with
+  row count; an index is Stage 10 follow-up work, not a Stage 13 fix.
+- Walk-forward fold instability diagnosis (Stage 10: fold 2
+  near-silence, folds 2–3 negative): needs diagnosis before any
+  real-data claim; fold-level stability (fraction of folds with
+  PF > 1) should join the acceptance criteria.
+- Perps re-test: needs a collinearity-capable learner; both Stage 10
+  candidates were rejected — record, don't redo without a new
+  learner idea. Perps features stay OFF by default.
+- No funding timer; per-adapter → head `data_ok` mapping;
+  multi-symbol support; ARBITER cannot yet request limit/TWAP
+  orders (`decide_full` emits no `order_type`).
+- No lockfile (see §19.3).
+
+### 19.7 Docs delivered (Part 18)
+
+- `predator/ARCHITECTURE.md` (new): system overview with text
+  diagram, module inventory (every `core/`, `core/agents/`,
+  `data/` module, one line each), agent inventory (13 agents +
+  topics), decision + risk flow, persistence map, configuration
+  reference (every env var + config file, PAPER-only guard), known
+  limitations + honest open items.
+- `predator/README.md`: fresh-clone install (venv, requirements,
+  env vars), launch commands (synthetic / recorded / live-operator),
+  Telegram setup (env vars only, no token in repo), prop-firm config
+  usage, backtest + re-tune procedure, test-suite instructions.
+  Root `README.md` v2 section updated to point at the new docs and
+  the Stage 13 result.
+- `predator/DEVELOPMENT_STATUS.md`: Stage 13 section, complete stage
+  table (Stages 0–13), honest "what remains" list, merge-readiness
+  assessment (see there — NOT merged; parent decision).
+- This section (§19) in `AUDIT.md`.
+
+### 19.8 Test evidence
+
+New `predator/tests/test_hardening_stage13.py`: 6 tests — close-request
+relay ×3 (flag survives, executes after relay, no-position no-op),
+secrets scan (tree + workflows + config), `.env.example` placeholder
+check, audit-log gitignore check. All 6 pass (0.48 s). Full suite:
+**350 passed from the repo root AND 350 passed from inside
+`predator/`** (final-run times in `DEVELOPMENT_STATUS.md`). No
+regressions, no existing test touched (one existing module extended
+additively: `execution_agent.py` gained the persisted close-request
+field; `.gitignore` gained the audit-log line; two report JSONs
+regenerated, §19.5). Final runs: **350 passed from the repo root
+(199.20 s) AND 350 passed from inside `predator/` (284.27 s,
+VM-throttle-inflated)**. All results synthetic where market data is
+involved.
