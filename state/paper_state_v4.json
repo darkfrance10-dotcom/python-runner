@@ -1,0 +1,62 @@
+{
+  "capital": 9997.11,
+  "peak": 10000.0,
+  "trades": [
+    {
+      "date": "2026-10-27",
+      "pair": "EURUSD",
+      "dir": -1,
+      "entry": 1.117799997329712,
+      "sl": 1.1198999881744385,
+      "tp": 1.1136000156402588,
+      "status": "FERME_16H",
+      "exit": 1.1167,
+      "exit_time_utc": "2026-10-27 16:00",
+      "exit_source": "6E=F Yahoo, barre 15:00 UTC (cloture 16:00 UTC)",
+      "r": 0.524,
+      "pnl_usd": 26.2,
+      "note": "TP conteste entre flux (plus bas jour vu 1.11353-1.11358 sur un flux public, 1.11396 Yahoo spot horaire, 1.11570 flux bot) : gain +2R NON revendique."
+    },
+    {
+      "date": "2026-10-27",
+      "pair": "GBPUSD",
+      "dir": -1,
+      "entry": 1.3323999643325806,
+      "sl": 1.3350000381469727,
+      "tp": 1.3271998167037964,
+      "status": "FERME_16H",
+      "exit": 1.3313,
+      "exit_time_utc": "2026-10-27 16:00",
+      "exit_source": "6B=F Yahoo, barre 15:00 UTC (cloture 16:00 UTC)",
+      "r": 0.423,
+      "pnl_usd": 21.15,
+      "note": "Ni stop ni target touches (flux bot et spot concordants)."
+    },
+    {
+      "date": "2026-10-28",
+      "pair": "USDJPY",
+      "dir": 1,
+      "entry": 0.0063645001500844955,
+      "sl": 0.006352500058710575,
+      "tp": 0.006388500332832336,
+      "status": "STOP_TOUCHE",
+      "exit": 0.006352500058710575,
+      "exit_time_utc": "2026-10-28 13:00-14:00 (barre 13:00 UTC)",
+      "exit_source": "6J=F Yahoo, barre 13:00 UTC (plus bas 0.0063470 < SL 0.0063525)",
+      "r": -1.0,
+      "pnl_usd": -50.24,
+      "note": "Stop touche barre 13:00 UTC (flux bot) ; TP jamais approche (plus haut apres entree 0.0063655 vs TP 0.0063885). Spot confirme : USD/JPY plus bas jour 157.654, plus haut 158.25 (Finnhub/OANDA) — jamais pres du TP equiv. 156.53, largement au-dessus du SL equiv. 157.42. Nuance : en equivalent spot le SL etait deja franchi a l'entree (prime future 6J ~+0,37%, meme phenomene de portage que 6E hier) ; sur le flux future du bot le stop a tenu jusqu'a 13:00 UTC. Resultat identique sur les deux flux : -1R."
+    }
+  ],
+  "killed": false,
+  "settlement_2026_10_27": {
+    "total_pnl_usd": 47.35,
+    "capital_apres": 10047.35,
+    "note": "Flux 6E=F Yahoo decale d'environ +20 pips vs spot EURUSD toute la journee (entree 1.1178 vs spot 1.11582 a 08:00) : donnees futures douteuses, a verifier avant le prochain signal. 6B=F coherent avec le spot (~1 pip)."
+  },
+  "settlement_2026_10_28": {
+    "total_pnl_usd": -50.24,
+    "capital_apres": 9997.11,
+    "note": "USDJPY LONG stoppe -1R (-50.24 $). Flux bot et spot d'accord sur le stop touche et le TP non touche ; decalage 6J = prime future normale (~+0,37%), pas un flux casse."
+  }
+}
