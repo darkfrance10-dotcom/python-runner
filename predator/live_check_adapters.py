@@ -12,6 +12,36 @@ import asyncio
 import sys
 
 
+async def raw_ws_probe(adapter, symbol: str) -> None:
+    """Connect raw, send the adapter's own subscribe payload, print frames.
+
+    Distinguishes 'subscribe rejected' (error frame) from 'silent socket'.
+    """
+    import json as _json
+    import websockets
+
+    url = adapter.ws_url
+    if adapter.name == "bybit":
+        sub = {"op": "subscribe", "args": [
+            f"publicTrade.{symbol}", f"orderbook.1.{symbol}",
+            f"tickers.{symbol}", f"liquidation.{symbol}"]}
+    else:
+        inst = adapter.to_exchange_symbol(symbol)
+        sub = {"op": "subscribe", "args": [
+            {"channel": c, "instId": inst} for c in
+            ("trades", "books5", "tickers", "funding-rate",
+             "open-interest", "liquidation-orders", "mark-price")]}
+    try:
+        async with asyncio.timeout(12):
+            async with websockets.connect(url, open_timeout=10) as ws:
+                await ws.send(_json.dumps(sub))
+                for i in range(3):
+                    raw = await asyncio.wait_for(ws.recv(), timeout=10)
+                    print(f"RAW {adapter.name}: frame {i}: {str(raw)[:300]}", flush=True)
+    except Exception as e:
+        print(f"RAW {adapter.name}: {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+
 async def main():
     from data.adapters.okx import OkxAdapter
     from data.adapters.bybit import BybitAdapter
@@ -59,6 +89,9 @@ async def main():
         if not done:
             ok = False
             print(f"LIVE {label}: FAILED after 2 attempts", flush=True)
+            # Raw diagnostic: is the subscribe itself rejected, or is the
+            # connection just silent? Print the first raw frames verbatim.
+            await raw_ws_probe(adapter, "BTCUSDT")
         await asyncio.sleep(1)
 
     print(f"LIVE SUMMARY: {'ALL OK' if ok else 'FAILURES (see above)'}", flush=True)
