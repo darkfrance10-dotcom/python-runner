@@ -1,0 +1,690 @@
+{
+  "provenance": "synthetic",
+  "config": {
+    "initial_capital": 1000.0,
+    "taker_fee": 0.0004,
+    "maker_fee": 0.0002,
+    "impact_kappa_bps": 10.0,
+    "round_trip_cost_bps_at_zero_spread": 8.0,
+    "n_ticks": 12000,
+    "train_seed": 1,
+    "test_seed": 2,
+    "universe": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ]
+  },
+  "metrics": {
+    "n_trades": 272,
+    "win_rate": 0.6507,
+    "profit_factor": 1.5312,
+    "expectancy": 1.397,
+    "avg_win": 6.188,
+    "avg_loss": -7.5295,
+    "net_pnl": 379.9707,
+    "max_drawdown": 0.0703,
+    "max_drawdown_source": "trade_pnl_path",
+    "sharpe_trade": 0.2053,
+    "sortino_trade": 0.1526,
+    "fees": 455.4568,
+    "slippage": 242.4121,
+    "turnover": 1138290.64,
+    "exposure": 2.0924,
+    "costs_known": true,
+    "calibration": {
+      "n": 7880,
+      "base_rate": 0.4911,
+      "brier": 0.2333,
+      "brier_base": 0.2499,
+      "skill": 0.0664
+    },
+    "false_positive_rate": 0.2409,
+    "opportunity_capture_rate": 0.0345
+  },
+  "walk_forward": {
+    "n_folds": 4,
+    "folds": [
+      {
+        "fold": 0,
+        "train": [
+          0,
+          4000
+        ],
+        "test": [
+          4000,
+          6000
+        ],
+        "metrics": {
+          "n_trades": 128,
+          "win_rate": 0.6562,
+          "profit_factor": 1.5575,
+          "expectancy": 1.3843,
+          "avg_win": 5.8928,
+          "avg_loss": -7.223,
+          "net_pnl": 177.1875,
+          "max_drawdown": 0.0469,
+          "max_drawdown_source": "equity_curve",
+          "sharpe_trade": 0.2128,
+          "sortino_trade": 0.1568,
+          "fees": 207.829,
+          "slippage": 114.5169,
+          "turnover": 519355.28,
+          "exposure": 2.0287,
+          "costs_known": true,
+          "calibration": {
+            "n": 1970,
+            "base_rate": 0.5645,
+            "brier": 0.2355,
+            "brier_base": 0.2458,
+            "skill": 0.0422
+          },
+          "false_positive_rate": 0.0513,
+          "opportunity_capture_rate": null
+        },
+        "n_trades": 128
+      },
+      {
+        "fold": 1,
+        "train": [
+          2000,
+          6000
+        ],
+        "test": [
+          6000,
+          8000
+        ],
+        "metrics": {
+          "n_trades": 118,
+          "win_rate": 0.7034,
+          "profit_factor": 1.9702,
+          "expectancy": 2.2763,
+          "avg_win": 6.5719,
+          "avg_loss": -7.9104,
+          "net_pnl": 268.6035,
+          "max_drawdown": 0.0508,
+          "max_drawdown_source": "equity_curve",
+          "sharpe_trade": 0.332,
+          "sortino_trade": 0.219,
+          "fees": 206.9167,
+          "slippage": 106.2852,
+          "turnover": 517244.71,
+          "exposure": 2.1917,
+          "costs_known": true,
+          "calibration": {
+            "n": 1970,
+            "base_rate": 0.5269,
+            "brier": 0.2197,
+            "brier_base": 0.2493,
+            "skill": 0.1187
+          },
+          "false_positive_rate": 0.0333,
+          "opportunity_capture_rate": null
+        },
+        "n_trades": 118
+      },
+      {
+        "fold": 2,
+        "train": [
+          4000,
+          8000
+        ],
+        "test": [
+          8000,
+          10000
+        ],
+        "metrics": {
+          "n_trades": 5,
+          "win_rate": 0.0,
+          "profit_factor": 0.0,
+          "expectancy": -6.3211,
+          "avg_win": 0.0,
+          "avg_loss": -6.3211,
+          "net_pnl": -31.6056,
+          "max_drawdown": 0.0341,
+          "max_drawdown_source": "equity_curve",
+          "sharpe_trade": -2.1337,
+          "sortino_trade": -2.1337,
+          "fees": 7.9133,
+          "slippage": 3.389,
+          "turnover": 19806.98,
+          "exposure": 1.9807,
+          "costs_known": true,
+          "calibration": {
+            "n": 1970,
+            "base_rate": 0.398,
+            "brier": 0.2647,
+            "brier_base": 0.2396,
+            "skill": -0.1047
+          },
+          "false_positive_rate": 0.688,
+          "opportunity_capture_rate": null
+        },
+        "n_trades": 5
+      },
+      {
+        "fold": 3,
+        "train": [
+          6000,
+          10000
+        ],
+        "test": [
+          10000,
+          12000
+        ],
+        "metrics": {
+          "n_trades": 21,
+          "win_rate": 0.4762,
+          "profit_factor": 0.6157,
+          "expectancy": -1.6293,
+          "avg_win": 5.481,
+          "avg_loss": -8.0932,
+          "net_pnl": -34.2147,
+          "max_drawdown": 0.0509,
+          "max_drawdown_source": "equity_curve",
+          "sharpe_trade": -0.2361,
+          "sortino_trade": -0.2499,
+          "fees": 32.7977,
+          "slippage": 18.221,
+          "turnover": 81883.68,
+          "exposure": 1.9496,
+          "costs_known": true,
+          "calibration": {
+            "n": 1970,
+            "base_rate": 0.4751,
+            "brier": 0.2135,
+            "brier_base": 0.2494,
+            "skill": 0.144
+          },
+          "false_positive_rate": 0.0725,
+          "opportunity_capture_rate": null
+        },
+        "n_trades": 21
+      }
+    ],
+    "aggregate": {
+      "n_trades": 272,
+      "win_rate": 0.6507,
+      "profit_factor": 1.5312,
+      "expectancy": 1.397,
+      "avg_win": 6.188,
+      "avg_loss": -7.5295,
+      "net_pnl": 379.9707,
+      "max_drawdown": 0.0703,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.2053,
+      "sortino_trade": 0.1526,
+      "fees": 455.4568,
+      "slippage": 242.4121,
+      "turnover": 1138290.64,
+      "exposure": 2.0924,
+      "costs_known": true,
+      "calibration": {
+        "n": 7880,
+        "base_rate": 0.4911,
+        "brier": 0.2333,
+        "brier_base": 0.2499,
+        "skill": 0.0664
+      },
+      "false_positive_rate": 0.2409,
+      "opportunity_capture_rate": 0.0345
+    },
+    "train_len": 4000,
+    "test_len": 2000,
+    "step": 2000
+  },
+  "monte_carlo": {
+    "mode": "reshuffle",
+    "n_sims": 1000,
+    "seed": 0,
+    "n_trades": 272,
+    "net_pnl": {
+      "p5": 379.9707,
+      "p50": 379.9707,
+      "p95": 379.9707,
+      "mean": 379.9707
+    },
+    "max_drawdown": {
+      "p5": 0.0311,
+      "p50": 0.0457,
+      "p95": 0.0726,
+      "mean": 0.048
+    },
+    "original": {
+      "net_pnl": 379.9707,
+      "max_drawdown": 0.0703
+    }
+  },
+  "ablation": {
+    "stage2_features": {
+      "rows": [
+        {
+          "config": "base",
+          "skill_cal": 0.0503,
+          "skill_raw": -0.0534,
+          "control_skill_cal": -0.1414,
+          "base_skill_cal": 0.0503,
+          "margin": 0.0,
+          "margin_vs_hawkes": null,
+          "verdict": "baseline",
+          "provenance": "synthetic"
+        },
+        {
+          "config": "+hawkes",
+          "skill_cal": 0.1142,
+          "skill_raw": 0.0471,
+          "control_skill_cal": -0.1466,
+          "base_skill_cal": 0.0503,
+          "margin": 0.064,
+          "margin_vs_hawkes": null,
+          "verdict": "keep",
+          "provenance": "synthetic"
+        },
+        {
+          "config": "+cusum",
+          "skill_cal": 0.0492,
+          "skill_raw": -0.0577,
+          "control_skill_cal": -0.1386,
+          "base_skill_cal": 0.0503,
+          "margin": -0.0011,
+          "margin_vs_hawkes": null,
+          "verdict": "reject",
+          "provenance": "synthetic"
+        },
+        {
+          "config": "+both",
+          "skill_cal": 0.1194,
+          "skill_raw": 0.0525,
+          "control_skill_cal": -0.1484,
+          "base_skill_cal": 0.0503,
+          "margin": 0.0692,
+          "margin_vs_hawkes": 0.0052,
+          "verdict": "reject",
+          "provenance": "synthetic"
+        }
+      ],
+      "keep_bar": 0.01,
+      "n": 5000,
+      "train_seed": 1,
+      "test_seed": 2
+    },
+    "stage3_perps": {
+      "rows": [
+        {
+          "horizon": "very_short",
+          "base_skill_cal": 0.2078,
+          "perps_skill_cal": 0.3183,
+          "margin": 0.1105,
+          "verdict": "keep",
+          "provenance": "synthetic"
+        },
+        {
+          "horizon": "short",
+          "base_skill_cal": 0.0356,
+          "perps_skill_cal": 0.0016,
+          "margin": -0.034,
+          "verdict": "reject",
+          "provenance": "synthetic"
+        },
+        {
+          "horizon": "intraday",
+          "base_skill_cal": -0.0533,
+          "perps_skill_cal": -0.59,
+          "margin": -0.5367,
+          "verdict": "reject",
+          "provenance": "synthetic"
+        },
+        {
+          "horizon": "multi_hour",
+          "base_skill_cal": -0.0123,
+          "perps_skill_cal": -0.3882,
+          "margin": -0.3759,
+          "verdict": "reject",
+          "provenance": "synthetic"
+        }
+      ],
+      "keep_bar": 0.01,
+      "n": 8000,
+      "train_seed": 1,
+      "test_seed": 2,
+      "group_verdict": "reject"
+    },
+    "forced_flow_perps_prior": [
+      {
+        "scenario": "cascade",
+        "forced_skill_down": -0.1688,
+        "forced_confidence": 0.3,
+        "forced_tradeable_alone": false,
+        "prior_skill_cal": 0.0106,
+        "verdict": "reject: standalone trigger"
+      },
+      {
+        "scenario": "exhaustion",
+        "forced_skill_down": -0.2849,
+        "forced_confidence": 0.3,
+        "forced_tradeable_alone": false,
+        "prior_skill_cal": 0.0069,
+        "verdict": "reject: standalone trigger"
+      },
+      {
+        "scenario": "none",
+        "forced_skill_down": -0.3399,
+        "forced_confidence": 0.3,
+        "forced_tradeable_alone": false,
+        "prior_skill_cal": -0.0001,
+        "verdict": "reject: standalone trigger"
+      }
+    ],
+    "collinear_learner": {
+      "baseline": {
+        "n": 4960,
+        "base_rate": 0.4907258064516129,
+        "brier": 0.17238995129181825,
+        "brier_base": 0.24991398933402706,
+        "skill": 0.31020287519236334
+      },
+      "ridge": {
+        "n": 4960,
+        "base_rate": 0.4907258064516129,
+        "brier": 0.18278275915352177,
+        "brier_base": 0.24991398933402706,
+        "skill": 0.268617336546054
+      },
+      "whitened": {
+        "n": 4960,
+        "base_rate": 0.4907258064516129,
+        "brier": 0.17124184540711945,
+        "brier_base": 0.24991398933402706,
+        "skill": 0.31479687926455746
+      },
+      "margins": {
+        "ridge": -0.04158553864630932,
+        "whitened": 0.004594004072194124
+      },
+      "verdict": "reject: no candidate clears the 0.01 bar",
+      "best": "whitened"
+    },
+    "rows": [
+      {
+        "config": "base",
+        "skill_cal": 0.0503,
+        "skill_raw": -0.0534,
+        "control_skill_cal": -0.1414,
+        "base_skill_cal": 0.0503,
+        "margin": 0.0,
+        "margin_vs_hawkes": null,
+        "verdict": "baseline",
+        "provenance": "synthetic"
+      },
+      {
+        "config": "+hawkes",
+        "skill_cal": 0.1142,
+        "skill_raw": 0.0471,
+        "control_skill_cal": -0.1466,
+        "base_skill_cal": 0.0503,
+        "margin": 0.064,
+        "margin_vs_hawkes": null,
+        "verdict": "keep",
+        "provenance": "synthetic"
+      },
+      {
+        "config": "+cusum",
+        "skill_cal": 0.0492,
+        "skill_raw": -0.0577,
+        "control_skill_cal": -0.1386,
+        "base_skill_cal": 0.0503,
+        "margin": -0.0011,
+        "margin_vs_hawkes": null,
+        "verdict": "reject",
+        "provenance": "synthetic"
+      },
+      {
+        "config": "+both",
+        "skill_cal": 0.1194,
+        "skill_raw": 0.0525,
+        "control_skill_cal": -0.1484,
+        "base_skill_cal": 0.0503,
+        "margin": 0.0692,
+        "margin_vs_hawkes": 0.0052,
+        "verdict": "reject",
+        "provenance": "synthetic"
+      }
+    ]
+  },
+  "sensitivity": {
+    "parameter": "lpi_lr",
+    "metric_key": "skill",
+    "surface": [
+      {
+        "value": 0.001,
+        "metric": 0.2277,
+        "full": {
+          "skill": 0.2277,
+          "skill_raw": 0.217
+        }
+      },
+      {
+        "value": 0.002,
+        "metric": 0.2318,
+        "full": {
+          "skill": 0.2318,
+          "skill_raw": 0.2202
+        }
+      },
+      {
+        "value": 0.005,
+        "metric": 0.2238,
+        "full": {
+          "skill": 0.2238,
+          "skill_raw": 0.2087
+        }
+      },
+      {
+        "value": 0.01,
+        "metric": 0.1957,
+        "full": {
+          "skill": 0.1957,
+          "skill_raw": 0.1734
+        }
+      },
+      {
+        "value": 0.02,
+        "metric": 0.1067,
+        "full": {
+          "skill": 0.1067,
+          "skill_raw": 0.0493
+        }
+      },
+      {
+        "value": 0.05,
+        "metric": -0.0591,
+        "full": {
+          "skill": -0.0591,
+          "skill_raw": -0.2442
+        }
+      }
+    ],
+    "cliffs": [
+      {
+        "between": [
+          0.02,
+          0.05
+        ],
+        "from": 0.1067,
+        "to": -0.0591,
+        "kind": "sign_flip"
+      }
+    ]
+  },
+  "regime_split": {
+    "QUIET": {
+      "n_trades": 48,
+      "win_rate": 0.6042,
+      "profit_factor": 0.9769,
+      "expectancy": -0.0727,
+      "avg_win": 5.0819,
+      "avg_loss": -7.9402,
+      "net_pnl": -3.4901,
+      "max_drawdown": 0.0669,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": -0.0108,
+      "sortino_trade": -0.009,
+      "fees": 81.313,
+      "slippage": 42.7533,
+      "turnover": 203159.58,
+      "exposure": 2.1162,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "ACTIVE": {
+      "n_trades": 171,
+      "win_rate": 0.6199,
+      "profit_factor": 1.3763,
+      "expectancy": 1.0715,
+      "avg_win": 6.3218,
+      "avg_loss": -7.4906,
+      "net_pnl": 183.2259,
+      "max_drawdown": 0.0631,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.1548,
+      "sortino_trade": 0.1221,
+      "fees": 286.3636,
+      "slippage": 153.013,
+      "turnover": 715846.66,
+      "exposure": 2.0931,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "STRESSED": {
+      "n_trades": 53,
+      "win_rate": 0.7925,
+      "profit_factor": 3.5819,
+      "expectancy": 3.778,
+      "avg_win": 6.614,
+      "avg_loss": -7.0502,
+      "net_pnl": 200.2349,
+      "max_drawdown": 0.0185,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.6527,
+      "sortino_trade": 0.3391,
+      "fees": 87.7802,
+      "slippage": 46.6458,
+      "turnover": 219284.4,
+      "exposure": 2.0687,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "UNKNOWN": {
+      "n_trades": 0
+    }
+  },
+  "shadow_head": {
+    "promoted": false,
+    "n": 4970,
+    "live_skill": 0.1142,
+    "shadow_skill": -0.7926,
+    "margin": -0.9068,
+    "reason": "shadow margin -0.9068 on n=4970 does not clear the bar (margin > 0.01, n >= 100) \u2014 do not promote",
+    "offset": -4.7491
+  },
+  "retune": {
+    "verdict": "NO_CHANGE",
+    "reason": "no recordings found in /home/hatch/workspace/python-unlimited/predator/state/predator/raw \u2014 no real labels to measure; the gate cannot be re-tuned",
+    "gate": {
+      "window": 1000,
+      "min_n_eff": 20,
+      "min_skill": 0.005,
+      "min_t": 2.0
+    },
+    "heads": {},
+    "recordings_dir": "/home/hatch/workspace/python-unlimited/predator/state/predator/raw",
+    "n_recordings": 0,
+    "live_run_command": "cd predator && python run_paper_v2.py --mode live # operator-only: real OKX/Bybit/Vision feeds; raw events land in state/predator/raw/ (Stage 1 JSONL, one file per UTC day). Then re-run: python run_backtest_stage10.py --retune-only",
+    "provenance": "real-recorded",
+    "synthetic_procedure_run": {
+      "verdict": "NO_CHANGE",
+      "reason": "synthetic evidence only \u2014 the gate is never weakened without real-data evidence",
+      "gate": {
+        "window": 1000,
+        "min_n_eff": 20,
+        "min_skill": 0.005,
+        "min_t": 2.0
+      },
+      "heads": {
+        "very_short": {
+          "skill": 0.0543,
+          "n_eff": 33.3,
+          "t_stat": 0.31,
+          "trusted": false,
+          "status": "live",
+          "n_labels": 1000,
+          "recommendation": "insufficient evidence \u2014 skill 0.0543 is positive but t 0.31 stays below 2.0 even with a doubled window (projected 0.44)"
+        },
+        "short": {
+          "skill": -0.0219,
+          "n_eff": 25.6,
+          "t_stat": -0.18,
+          "trusted": false,
+          "status": "live",
+          "n_labels": 7690,
+          "recommendation": "no change \u2014 skill -0.0219 does not clear min_skill 0.005 (head is not trusted because it has no measured edge, not because the gate is too strict)"
+        },
+        "intraday": {
+          "skill": -0.0083,
+          "n_eff": 7.9,
+          "t_stat": -0.07,
+          "trusted": false,
+          "status": "live",
+          "n_labels": 7090,
+          "recommendation": "insufficient evidence \u2014 n_eff 7.9 < min_n_eff 20; collect more labels (a longer window cannot create independent samples, only more data can)"
+        },
+        "multi_hour": {
+          "skill": -0.272,
+          "n_eff": 1.2,
+          "t_stat": -0.28,
+          "trusted": false,
+          "status": "live",
+          "n_labels": 4390,
+          "recommendation": "insufficient evidence \u2014 n_eff 1.2 < min_n_eff 20; collect more labels (a longer window cannot create independent samples, only more data can)"
+        }
+      },
+      "candidate": null,
+      "n_ticks": 8000,
+      "n_recordings": 0,
+      "live_run_command": "cd predator && python run_paper_v2.py --mode live # operator-only: real OKX/Bybit/Vision feeds; raw events land in state/predator/raw/ (Stage 1 JSONL, one file per UTC day). Then re-run: python run_backtest_stage10.py --retune-only",
+      "provenance": "synthetic"
+    }
+  },
+  "leakage_guards": {
+    "causal_feature_passes": true,
+    "leaky_feature_caught": true,
+    "provenance_guard_caught": true,
+    "lookahead_fill_caught": true,
+    "honest_fill_passes": true,
+    "universe_fixed": true,
+    "universe": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT"
+    ]
+  },
+  "universe": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT"
+  ],
+  "notes": [
+    "SYNTHETIC data throughout (deterministic generator, planted flow->price edge). Numbers prove the plumbing learns and the framework measures; nothing here is a claim about real markets.",
+    "OOS split: {'n': 12000, 'train_end': 9600, 'oos_start': 9600, 'oos_frac': 0.2, 'declared_before_run': True} (defined before the run).",
+    "OOS metrics: {'n_trades': 158, 'win_rate': 0.7722, 'profit_factor': 3.2767, 'expectancy': 3.3492, 'avg_win': 6.2427, 'avg_loss': -6.4565, 'net_pnl': 529.1704, 'max_drawdown': 0.0323, 'max_drawdown_source': 'equity_curve', 'sharpe_trade': 0.591, 'sortino_trade': 0.3288, 'fees': 262.442, 'slippage': 163.3293, 'turnover': 656284.79, 'exposure': 2.0769, 'costs_known': True, 'calibration': {'n': 2370, 'base_rate': 0.4679, 'brier': 0.1953, 'brier_base': 0.249, 'skill': 0.2154}, 'false_positive_rate': 0.1221, 'opportunity_capture_rate': None}",
+    "No zero-cost backtest: every trade carries two-leg taker fees + slippage vs the fill-tick mid (see _enrich_trades).",
+    "90% win-rate objective: investigated, not forced \u2014 the pooled win rate is reported next to expectancy and max drawdown in the headline; a high win rate with catastrophic losses would fail the report, not pass it.",
+    "runner wall time: 38.2 s"
+  ]
+}

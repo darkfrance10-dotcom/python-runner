@@ -8,8 +8,15 @@ from .arbiter import decide
 
 def run(ticks, cfg=Config(), lpi=None, tp_bps=40.0, sl_bps=25.0,
         warmup_gate=True, day_ticks=20000, store=None, run_id="",
-        save_every_ticks=0, save_name="default"):
+        save_every_ticks=0, save_name="default", details=False):
     """Event-driven backtest over core Ticks.
+
+    Stage 10 addition: ``details=True`` returns a dict with the usual
+    report plus ``ledger`` (per-trade dicts) and ``equity_curve`` — the
+    Stage 10 walk-forward / regime-split / Monte Carlo code needs the
+    trade list, and re-deriving it from the summary would be lossy.
+    Default (``details=False``) returns exactly the Stage 2 report dict,
+    so every existing caller is unaffected.
 
     Stage 2 additions (defaults keep the v0 call shape working):
     - ``warmup_gate``: while ``lpi.warmed_up`` is False the engine observes
@@ -72,7 +79,12 @@ def run(ticks, cfg=Config(), lpi=None, tp_bps=40.0, sl_bps=25.0,
     if store is not None:
         from .persistence import save_lpi
         save_lpi(store, save_name, lpi, run_id)
-    return report(acct, eq_curve, cfg)
+    rep = report(acct, eq_curve, cfg)
+    if details:
+        rep = dict(rep)
+        rep["ledger"] = [dict(x) for x in acct.ledger]
+        rep["equity_curve"] = list(eq_curve)
+    return rep
 
 def report(acct, eq, cfg):
     L = acct.ledger; n = len(L)

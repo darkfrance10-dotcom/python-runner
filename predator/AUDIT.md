@@ -1903,3 +1903,284 @@ synthetic where market data is involved. (Note: the venv is new —
 the Stage 8 `/tmp/pred-stage3-venv` was lost with the /tmp reset;
 rebuilt from `predator/requirements.txt`.)
 
+
+---
+
+## 16. Stage 10 — Advanced backtesting (Part 12) (28 Nov 2026)
+
+All numbers below are SYNTHETIC (deterministic generator, planted
+flow->price edge; seeds 1/2 unless stated) — no real recorded data
+exists yet. The framework is the deliverable; the numbers are what it
+measured on the synthetic edge, and the two headline findings are
+instabilities, not victories (see §16.3, §16.5). Full machine-readable
+report: `predator/stage10_report.json` (regenerable in ~40 s:
+`python run_backtest_stage10.py` from `predator/`).
+
+### 16.1 Framework inventory
+
+New pure module `predator/core/backtesting.py` (stdlib only, no I/O, no
+network, no wall clock) + `predator/core/collinear_learner.py` +
+runner `predator/run_backtest_stage10.py`:
+
+- **Metrics** (`compute_metrics`): the full Part 12 set — win rate,
+  profit factor, net expectancy, avg winner/loser, max drawdown,
+  Sharpe (trade), Sortino (trade), fees, slippage, turnover, exposure,
+  calibration (Brier skill), false-positive rate (p>=0.55), opportunity
+  capture rate. Win rate is reported NEXT TO expectancy and max
+  drawdown in every rendering (`BacktestReport.render_text`) — a high
+  win rate with catastrophic losses cannot be read as a pass.
+- **Walk-forward** (`walk_forward_windows`, `run_walk_forward`):
+  train -> test -> roll, test starts exactly where train ends, windows
+  disjoint by construction (asserted in tests), parameters re-fit only
+  on the train slice (the fit function physically receives only train
+  ticks). Fold windows are recorded in the result for post-hoc audit.
+- **Out-of-sample** (`define_oos_split`, `run_oos`): the split
+  (last 20% held out) is defined BEFORE any fitting; `run_oos` slices
+  the data so the fit function cannot see held-out ticks. The split
+  object (with `declared_before_run: True`) is carried in the result.
+- **Monte Carlo** (`monte_carlo`): trade-sequence reshuffle (same
+  multiset — reshuffled mean == original mean, asserted in tests) and
+  bootstrap resampling; 5th/50th/95th percentiles of net PnL and max
+  drawdown over 1000 sims, deterministic given the seed.
+- **Ablation** (`ablate_features`, `ablate_perps`): thin wrappers over
+  the Stage 2 (`core/ablation.py`) and Stage 3 (`core/ablation3.py`)
+  harnesses, same pre-set 0.01 bar. One correction made while wiring
+  them: `+both` is now judged on its INCREMENTAL margin vs `+hawkes`
+  (Stage 2 rule), not vs base — crediting CUSUM for Hawkes' edge
+  would have flipped it to "keep" at n=5000 on a +0.0052 incremental
+  margin (see §16.4).
+- **Sensitivity** (`sensitivity_sweep`, `detect_cliffs`): one-at-a-time
+  sweeps; a cliff is a sign flip or a >50% relative jump between
+  adjacent values.
+- **Transaction costs** (`CostModel.from_config`): taker 0.0004 / maker
+  0.0002 / impact kappa 10 bps from the Stage 7 engine; round-trip
+  cost at zero spread is 8 bps. There is NO zero-cost backtest: the
+  runner enriches every ledger trade with exact two-leg taker fees
+  plus slippage measured against the mid AT the fill tick
+  (`run_backtest_stage10.py::_enrich_trades`); `compute_metrics`
+  flags `costs_known=False` if a caller passes cost-free trades.
+- **Leakage / lookahead guards** (raise, not documentation):
+  `FeatureProvenance` + `check_provenance` (max_input_ts > ts raises
+  `LeakageError`); `assert_feature_causal` (perturb the future ticks —
+  if the feature value at the index changes, it read the future);
+  `validate_fill` (fill before order, fill before the latency arrival
+  tick, or fill price > 50 bps from the fill tick's own mid raises
+  `LookaheadError`); `ReplayUniverse` (fixed BTC/ETH/SOL before the
+  run; any other symbol raises `UniverseError`).
+- **Regime split** (`regime_for_ticks`, `metrics_by_regime`): every
+  metric per QUIET / ACTIVE / STRESSED regime at entry (vol-transition
+  detector labelling, thresholds stated in `core/regime.py`); regimes
+  with zero trades are reported as `{"n_trades": 0}`, not omitted.
+- **Shadow head** (`ShadowCalibration`, `apply_offset`): the Stage 9
+  SafeUpdater offsets applied to the live calibrated probabilities in
+  parallel; Brier skill live vs shadow on the same matured labels;
+  promotion only on a measured win (margin > 0.01, n >= 100). There is
+  NO auto-promotion path — the runner reports the recommendation and
+  the live head is untouched (and on synthetic evidence a measured win
+  is reported but NOT applied, §16.6).
+- **OOD wiring** (`head_ewz_reference`, `ood_zscores`, `flag_ood`):
+  the head's own EWZ stats (flow/ret mean+sd from `LPI.state_dict`)
+  are now recoverable as the OOD reference — Stage 9 §15.7 closed at
+  the wiring level; the flag itself keeps the Stage 9 P2 thresholds
+  (>= 2 features |z| >= 3, or any |z| >= 4).
+- **Trust-gate re-tune** (`retune_trust_gate`): runnable procedure
+  over a recordings directory (Stage 1 JSONL -> deterministic replay
+  -> `LiveFeed` -> multi-horizon engine -> per-head skill / n_eff /
+  t-stat) or an explicit tick list. See §16.9.
+- `core/backtest.py` gained a keyword-only `details=True` option
+  (report + `ledger` + `equity_curve`); the default return is exactly
+  the Stage 2 report dict, so no existing caller changes.
+
+### 16.2 Backtest report — pooled walk-forward (SYNTHETIC)
+
+Runner: `run_backtest_stage10.py`, n=12000 ticks, seed 1, walk-forward
+train 4000 / test 2000 / step 2000 (4 folds), single-horizon LPI
+(`core/backtest.py`) with two-leg taker fees + fill-tick slippage.
+Pooled over the 4 test folds (272 trades): **win rate 0.6507, profit
+factor 1.5312, expectancy +1.397 $/trade, net PnL +379.97 $, avg win
++6.19 $, avg loss −7.53 $, max drawdown 7.03% (trade-PnL path),
+Sharpe(trade) 0.205, Sortino(trade) 0.153, fees 455.46 $, slippage
+242.41 $, turnover 1,138,290.64 $, exposure 2.09, calibration Brier
+skill +0.066 (n=7880 matured labels), false-positive rate 0.241,
+opportunity capture 0.035**. The 90% win-rate objective is NOT met on
+this synthetic edge (0.65 pooled) — investigated, not forced: no
+parameter was tuned to chase it, and the report prints win rate next
+to expectancy and drawdown precisely so 0.65 with a positive
+expectancy is read as 0.65 with a positive expectancy, not as a pass
+or a fail on win rate alone.
+
+Out-of-sample (split defined before the run: train 0–9600, held out
+9600–12000): 158 trades, **win 0.7722, PF 3.2767, expectancy +3.349,
+net +529.17 $, MDD 3.23% (equity curve), calibration skill +0.215** —
+materially better than the pooled walk-forward number, which is itself
+evidence the headline depends on which window you look at (see §16.3).
+
+Monte Carlo (reshuffle, 1000 sims, seed 0): net PnL p5/p50/p95 all
+379.97 $ (reshuffle preserves the trade multiset, so the total is
+invariant — the informative percentiles are the drawdown ones);
+**max drawdown p5/p50/p95 = 3.11% / 4.57% / 7.26%** (original 7.03%,
+near the p95 — the observed trade ORDER was close to the worst
+drawdown ordering, not the median one).
+
+### 16.3 Walk-forward instability — the headline finding
+
+Per-fold results (train / test / trades / win / PF / net):
+
+| fold | train | test | trades | win | PF | net ($) |
+|---|---|---|---|---|---|---|
+| 0 | 0–4000 | 4000–6000 | 128 | 0.656 | 1.56 | +177.19 |
+| 1 | 2000–6000 | 6000–8000 | 118 | 0.703 | 1.97 | +268.60 |
+| 2 | 4000–8000 | 8000–10000 | 5 | 0.000 | 0.00 | −31.61 |
+| 3 | 6000–10000 | 10000–12000 | 21 | 0.476 | 0.62 | −34.21 |
+
+Folds 0–1 are strongly positive; folds 2–3 are negative, and fold 2
+barely trades at all (5 trades in 2000 ticks — the model trained on
+4000–8000 almost never clears the decision threshold on the next
+window). The pooled +379.97 $ is therefore NOT a stable property of
+the strategy on this synthetic stream: it is two good windows
+outweighing two bad ones. A reader who quotes only the pooled number
+is misled; the fold table is the result. Consequence for Stage 11+:
+fold-level stability (e.g. fraction of folds with PF > 1) belongs in
+the acceptance criteria before any real-data claim, and the fold-2
+near-silence needs a diagnosis (decision-threshold behaviour after a
+train window whose base rate drifted) — recorded as an open item, not
+explained away.
+
+### 16.4 Re-test evidence table (all SYNTHETIC, 0.01 bar)
+
+| Item | Evidence | Verdict |
+|---|---|---|
+| Hawkes (Stage 2 keep) | n=5000 ablation: base skill_cal +0.0503, +hawkes +0.1142, margin **+0.0640** | **KEEP — re-confirmed** (Stage 2 canonical n=40000: +0.0149; the margin is larger at n=5000, direction identical) |
+| CUSUM (Stage 2 reject) | n=5000: +cusum +0.0492, margin −0.0011; +both +0.1194, incremental vs +hawkes **+0.0052** | **REJECT — re-confirmed** (incremental margin still below the bar; the `+both` row is judged incrementally, §16.1) |
+| PerpsPrior (Stage 3 keep-as-context) | `validate_forced_flow` n=8000: forced skill −0.169 / −0.285 / −0.340 (cascade / exhaustion / none), confidence 0.3, tradeable_alone False on all three; learned prior OOS skill_cal +0.0106 / +0.0069 / −0.0001 | **REJECT as standalone trigger — re-confirmed**; PerpsPrior stays a context signal (cascade +0.0106 clears the bar, exhaustion +0.0069 does not — same pattern as Stage 3) |
+| Perps features (Stage 3 reject) | n=8000: group **reject** (Stage 3 rule). Per-horizon margins: very_short +0.1105, short −0.0340, intraday −0.5367, multi_hour −0.3759. n=20000 re-check: group **reject**, very_short margin −0.0677 (base +0.2707 vs perps +0.2030 — exact Stage 3 reproduction) | **REJECT — re-confirmed**, with an n-dependence warning (see §16.5) |
+| Collinearity-capable learner | 9-feature perps pairs, train seed 1 / test seed 2, n=5000: baseline OnlineLogit (lr 0.005, L2 0.01) skill **+0.3102**; ridge (L2 0.1) +0.2686, margin −0.0416; whitened ridge +0.3148, margin **+0.0046** | **REJECT both candidates** — neither clears the 0.01 bar. The whitened learner is the best candidate (+0.0046) but the gain is inside noise; the perps rejection therefore stands on learner evidence too, not just on the MH-engine result. Note the pair benchmark is a different protocol from the MH engine (direct (x, y) training, no warm-up/calibration machinery), so the baseline's +0.31 there does not contradict the engine's perps rejection. |
+| Shadow head (Stage 9 offsets) | n=4970 matured labels, SafeUpdater offset −4.7491: live Brier skill **+0.1142**, shadow **−0.7926**, margin −0.9068 | **DO NOT PROMOTE** (see §16.6) |
+
+### 16.5 Perps n-dependence — a warning, not a flip
+
+At n=8000 the perps very_short margin is +0.1105 (a "keep" by the
+per-horizon bar); at n=20000 it is −0.0677 (Stage 3's exact numbers).
+The feature group's verdict flips sign with n on the SAME generator —
+so a small-n perps "win" is not evidence the group works, and the
+Stage 3 group rule (keep only if no horizon is worse by > 0.01) is
+doing real work here: the group is rejected at both n. Any future
+perps re-test on real data must pre-register its n and its horizons
+before looking, or the same flip will be re-discovered as a false
+positive.
+
+### 16.6 Shadow head + a SafeUpdater finding
+
+The shadow head lost decisively (live +0.1142 vs shadow −0.7926 on
+n=4970) and was NOT promoted — the live head is untouched. The reason
+is instructive: the SafeUpdater's cumulative offset reached **−4.7491**
+after 4970 matured outcomes. The per-step cap (0.01) bounds one
+outcome; NOTHING bounds the cumulative offset, so thousands of small
+same-sign steps walk the shadow probability to ~0.009 and destroy it.
+That is a real design gap in `SafeUpdater`, found by the shadow
+comparison, not by inspection: **Stage 11 follow-up — bound the
+cumulative offset (e.g. ±0.5) and/or add decay, before any
+auto-application is considered.** The runner also enforces the
+synthetic-evidence rule: even a measured shadow win on synthetic
+labels is reported but NOT applied in production (real-data OOS
+confirmation required, Stage 9 §15.7).
+
+### 16.7 Parameter sensitivity — learning rate
+
+OOS calibrated Brier skill of a frozen LPI vs learning rate
+(train seed 1 / test seed 2, n=5000): lr 0.001 → +0.2277, 0.002 →
++0.2318, 0.005 → +0.2238, 0.01 → +0.1957, 0.02 → +0.1067, 0.05 →
+−0.0591. Flat plateau at 0.001–0.005 (the Stage 3 per-head config
+lives here), steady decline above 0.01, and a **CLIFF between 0.02
+and 0.05: skill flips sign (+0.1067 → −0.0591)**, flagged by
+`detect_cliffs` as a sign flip. The cliff is the measured reason the
+production heads use flat low LRs — a hot LR is not a tuning choice,
+it is a sign flip away from a working model.
+
+### 16.8 Leakage-guard proof (constructed violations, all caught)
+
+- Leaky feature (uses the next tick's mid): `assert_feature_causal`
+  raises `LeakageError` (value changes when future ticks are
+  perturbed ×1.5); the causal rolling-mean feature passes unchanged.
+- Future-dated provenance row (ts=10, max_input_ts=12):
+  `check_provenance` raises `LeakageError`.
+- Lookahead fill (priced from the ts=100 book, filled at ts=10):
+  `validate_fill` raises `LookaheadError`; a fill before its order
+  also raises; an honest fill (next tick's own book, at its mid)
+  passes.
+- Universe: `DOGEUSDT` refused by `ReplayUniverse.check` and by the
+  constructor; the fixed universe BTC/ETH/SOL is asserted in tests.
+  The runner records all six guard outcomes in the report
+  (`leakage_guards`: causal passes, leaky caught, provenance caught,
+  lookahead caught, honest passes, universe fixed).
+
+### 16.9 Trust-gate re-tune procedure + verdict on available data
+
+`retune_trust_gate(recordings_dir=...)` was run against
+`state/predator/raw/`: **the directory does not exist — no live run
+has ever been made, so there are no real recordings and no real labels
+to measure.** Verdict **NO_CHANGE** ("no recordings found … the gate
+cannot be re-tuned"). The exact live-run command the operator must
+execute to produce the real input is recorded in the report and in
+the procedure's output: `cd predator && python run_paper_v2.py
+--mode live` (then re-run `python run_backtest_stage10.py
+--retune-only`). The procedure itself was exercised on synthetic ticks
+(n=8000) and reproduces the §14.7 pattern: very_short skill +0.0543,
+n_eff 33.3, t 0.31, trusted False; short −0.0219 / n_eff 25.6 / t −0.18;
+intraday n_eff 7.9; multi_hour skill −0.272 / n_eff 1.2 — verdict
+NO_CHANGE on synthetic evidence by design (candidates are hypotheses
+only; a real-data candidate needs OOS confirmation on the second half
+of the real labels before it is even recommended). **The gate was not
+weakened.** The re-tune remains blocked on the operational live run —
+a parent/operator decision; the v2 runtime is NOT wired into the live
+chain.
+
+### 16.10 Regime-specific performance (SYNTHETIC, pooled WF trades)
+
+| regime at entry | trades | win | PF | net ($) | MDD |
+|---|---|---|---|---|---|
+| QUIET | 48 | 0.604 | 0.98 | −3.49 | 6.69% |
+| ACTIVE | 171 | 0.620 | 1.38 | +183.23 | 6.31% |
+| STRESSED | 53 | 0.793 | 3.58 | +200.23 | 1.85% |
+| UNKNOWN | 0 | — | — | — | — |
+
+The strategy does NOT win everywhere: QUIET is net-negative (PF
+0.98) while STRESSED carries the result (win 0.79, PF 3.58). On this
+synthetic stream the edge lives in volatile regimes — a pooled win
+rate of 0.65 would hide that. Real-data re-confirmation is Stage 10's
+standing open item (no real recordings yet).
+
+### 16.11 OOD reference wiring — closed at the wiring level
+
+`head_ewz_reference(lpi)` recovers the head's own EWZ (flow/ret)
+mean+sd from `LPI.state_dict()`; `ood_zscores` + `flag_ood` apply the
+Stage 9 P2 thresholds against that reference. Tested: an entry at the
+reference mean is not OOD; a +4σ flow entry is flagged. What is NOT
+yet done: the LOSS agent still uses its own running entry
+distribution at runtime — swapping in the head reference is a
+one-line wiring change once real entries exist in volume (the
+reference needs a warmed head; on a cold head the EWZ stats are
+meaningless). Recorded as a Stage 11 wiring item, not a Stage 10 gap:
+the reference, the scorer and the flag all exist and are tested.
+
+### 16.12 Stage 10 test evidence
+
+New `predator/tests/test_backtesting_stage10.py` (24 tests): metrics
+(known values, empty, calibration/FPR), cost model (no zero-cost),
+report render + JSON round-trip, walk-forward windows disjoint +
+fit-sees-train-only, OOS split defined before the run + fit never sees
+held-out ticks, Monte Carlo sanity (reshuffled mean == original mean,
+percentiles ordered, bootstrap mode), ablation Hawkes direction +
+CUSUM reject + control negative, sensitivity surface + constructed
+cliff, leakage guards (leaky/causal/provenance/lookahead/honest/
+universe), regime-split reporting, shadow head (no promotion without
+a win, no promotion below min_n, promotion on a measured win),
+re-tune procedure (synthetic NO_CHANGE + empty-dir NO_CHANGE),
+collinear benchmark (9-feature pairs, verdict present), OOD wiring.
+**Full suite: 287 passed from the repo root (148.14 s) AND 287 passed
+from inside `predator/` (147.36 s)** — `/tmp/pred-stage9-venv`
+(Python 3.12.3, pytest 9.2.0), 28 Nov 2026. Breakdown: 263 Stage 1–9
++ 24 new Stage 10. No regressions, no existing test touched (one
+existing module extended: `core/backtest.py` gained the keyword-only
+`details` option, default behaviour unchanged). All results synthetic
+where market data is involved.

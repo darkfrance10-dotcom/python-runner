@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~22:30 CET — Stage 9 DONE (learning from losses, 263/263 green).
+Last update: 28 Nov 2026 ~23:30 CET — Stage 10 DONE (advanced backtesting, 287/287 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -1090,6 +1090,140 @@ default); multi-symbol is a later extension.
   (`state/predator/raw/`) remain operational work, unchanged from
   Stage 8.
 
+## Stage 10 — Advanced backtesting (Part 12) — DONE (28 Nov 2026)
+
+All numbers below are SYNTHETIC (deterministic generator, planted
+flow->price edge; seeds 1/2) — no real recorded data exists yet. Full
+evidence: `predator/AUDIT.md` §16; machine-readable report
+`predator/stage10_report.json` (regenerable: `python
+run_backtest_stage10.py` from `predator/`, ~40 s).
+
+### 10a. Framework — DONE
+- New pure module `predator/core/backtesting.py` (stdlib only) +
+  `predator/core/collinear_learner.py` + runner
+  `predator/run_backtest_stage10.py`. Walk-forward (disjoint windows,
+  refit on train only), OOS (split defined BEFORE the run, held-out
+  segment physically unseen by fitting), Monte Carlo (reshuffle +
+  bootstrap, p5/p50/p95 of net PnL and max drawdown), ablation via the
+  Stage 2/3 harnesses, one-at-a-time sensitivity sweeps + cliff
+  detection, leakage/lookahead/universe guards that RAISE on
+  constructed violations, regime-split metrics, shadow head, OOD
+  reference wiring, trust-gate re-tune procedure.
+- Costs: `CostModel.from_config` (taker 0.0004 / maker 0.0002 /
+  impact kappa 10 bps, Stage 7); every backtest trade carries exact
+  two-leg taker fees + slippage vs the fill-tick mid. No zero-cost
+  backtest exists in this stage.
+- `core/backtest.py` gained keyword-only `details=True` (report +
+  ledger + equity curve); default return unchanged, no existing
+  caller affected.
+- Pooled walk-forward (n=12000, 4 folds, 272 trades): win 0.6507,
+  PF 1.5312, expectancy +1.397, net +379.97 $, MDD 7.03%,
+  fees 455.46 $, slippage 242.41 $, calibration skill +0.066,
+  FPR 0.241, capture 0.035. OOS (held out 9600–12000): 158 trades,
+  win 0.7722, PF 3.2767, net +529.17 $. Monte Carlo MDD p5/p50/p95 =
+  3.11% / 4.57% / 7.26%. The 90% win-rate objective is NOT met
+  (0.65 pooled) — investigated, not forced.
+- **Headline finding — walk-forward instability:** folds 0–1 are
+  strongly positive (+177 / +269 $) while folds 2–3 are negative
+  (−32 / −34 $), and fold 2 barely trades (5 trades in 2000 ticks).
+  The pooled number is two good windows outweighing two bad ones.
+  Fold-level stability belongs in the acceptance criteria before any
+  real-data claim (Stage 11).
+- **Regime split:** QUIET net −3.49 $ (PF 0.98), ACTIVE +183.23 $,
+  STRESSED +200.23 $ (win 0.79, PF 3.58). The edge lives in volatile
+  regimes on this synthetic stream — the pooled win rate hides that.
+
+### 10b. Re-tests + shadow head + re-tune — DONE
+- **Hawkes: KEEP re-confirmed** (n=5000: margin +0.0640 over base).
+- **CUSUM: REJECT re-confirmed** (margin −0.0011; incremental vs
+  +hawkes +0.0052, below the bar — `+both` is now judged
+  incrementally, fixing a wiring bug that would have flipped it to
+  "keep" on Hawkes' edge).
+- **PerpsPrior: REJECT as standalone trigger, re-confirmed**
+  (forced skill −0.17/−0.28/−0.34, conf 0.3, never tradeable alone;
+  learned prior cascade +0.0106 / exhaustion +0.0069 / none −0.0001 —
+  stays a context signal).
+- **Perps features: REJECT re-confirmed** (group reject at n=8000 and
+  n=20000). Warning: the very_short margin flips sign with n
+  (+0.1105 at n=8000, −0.0677 at n=20000, exact Stage 3
+  reproduction) — future real-data re-tests must pre-register n and
+  horizons before looking.
+- **Collinearity-capable learner: REJECT both candidates.** Ridge
+  (L2 0.1) margin −0.0416; whitened ridge margin +0.0046 — best
+  candidate but inside noise, below the 0.01 bar. The perps rejection
+  now stands on learner evidence too.
+- **Shadow head: DO NOT PROMOTE.** Live skill +0.1142 vs shadow
+  −0.7926 (n=4970, offset −4.7491). Finding: `SafeUpdater`'s
+  cumulative offset is UNBOUNDED (per-step cap only) — it walked the
+  shadow probability to ~0.009. Stage 11 follow-up: bound the
+  cumulative offset and/or add decay before any auto-application.
+  A synthetic shadow win would be reported, never applied.
+- **Sensitivity:** LR plateau 0.001–0.005 (skill ~+0.22–0.23),
+  decline above 0.01, **sign-flip cliff between lr 0.02 (+0.107)
+  and 0.05 (−0.059)** — the measured reason production heads use
+  flat low LRs.
+- **Trust-gate re-tune: NO_CHANGE.** `state/predator/raw/` does not
+  exist — no live run has ever been made, no real recordings, no real
+  labels. The procedure was exercised on synthetic ticks (reproduces
+  §14.7: very_short skill +0.054, n_eff 33.3, t 0.31, not trusted)
+  and records the exact live-run command the operator must execute:
+  `cd predator && python run_paper_v2.py --mode live`, then
+  `python run_backtest_stage10.py --retune-only`. **The gate was not
+  weakened.**
+- **Leakage guards proven by constructed violations:** leaky feature
+  caught, causal feature passes, future-dated provenance caught,
+  lookahead fill caught, honest fill passes, DOGEUSDT refused.
+- **OOD wiring closed at the wiring level:** head EWZ reference
+  recoverable (`head_ewz_reference`), P2 flag tested (+4σ entry
+  flagged, mean entry not). The LOSS agent still uses its own entry
+  distribution at runtime — swapping in the head reference is a
+  Stage 11 wiring item once real entries exist in volume.
+
+### 10c. Tests — DONE
+- New `predator/tests/test_backtesting_stage10.py`: 24 tests
+  (metrics, costs, report round-trip, walk-forward no-overlap +
+  fit-sees-train-only, OOS split-before-run, Monte Carlo sanity,
+  ablation direction, sensitivity cliff, leakage guards, regime
+  split, shadow head, re-tune procedure, collinear benchmark, OOD
+  wiring).
+- Full suite: **287 passed from the repo root (148.14 s) AND 287
+  passed from inside `predator/` (147.36 s)** — `/tmp/pred-stage9-venv`
+  (Python 3.12.3, pytest 9.2.0), 28 Nov 2026. Breakdown: 263 Stage
+  1–9 + 24 new Stage 10. No regressions. All results synthetic where
+  market data is involved.
+
+### Stage 10 — what remains / deferred
+- **Real-data run (still open, operator decision).** No live run has
+  ever been made; `state/predator/raw/` does not exist. Until the
+  operator runs `run_paper_v2.py --mode live` and recordings
+  accumulate, every Stage 10 verdict is synthetic-only and the
+  trust-gate re-tune, the Hawkes/PerpsPrior re-confirmations, the
+  CUSUM re-test and the perps re-test all await real-data
+  re-confirmation. The v2 runtime is NOT wired into the live chain
+  (merge decision after Stage 13).
+- **Walk-forward fold instability** (fold 2: 5 trades; folds 2–3
+  negative) needs a diagnosis before any real-data claim; fold-level
+  stability (fraction of folds with PF > 1) should join the
+  acceptance criteria.
+- **SafeUpdater cumulative offset unbounded** (reached −4.7491 in the
+  shadow run) — bound it and/or add decay (Stage 11).
+- **OOD reference swap-in** in the LOSS agent (wiring exists and is
+  tested; the runtime swap waits for real entries in volume).
+- **Correlation default still assumed 0.85, impact kappa (10 bps)
+  uncalibrated, queue position an approximation** — all need real
+  fills / real data (unchanged from Stage 8).
+- **MEMORY linear-scan index past ~100k rows** (Stage 4/8 item,
+  unchanged).
+
+### Stage 11 prerequisites (now satisfied)
+- The backtesting framework exists with a runnable report, leakage
+  guards, walk-forward/OOS/Monte Carlo protocols and the re-tune
+  procedure — Stage 11 (prop-firm adapter) can validate its risk
+  rules against the same framework, and Stage 13 can reuse the
+  report as the acceptance evidence.
+- The first live runtime run(s) remain the blocking operational step
+  for all real-data re-confirmation.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -1101,7 +1235,7 @@ default); multi-symbol is a later extension.
 7. **Execution engine (Part 9)** — DONE (28 Nov 2026, see below — realistic paper fills: queue, partial fills, slippage, impact, latency, funding).
 8. **Paper trading (Part 10)** — DONE (28 Nov 2026, see below — integrated v2 paper runtime `run_paper_v2.py`, 3 modes, relay-proof persistence, GTC expiry, funding + data_ok + error-count wiring, live recorder started; 240/240 green).
 9. **Learning from losses (Part 11)** — DONE (28 Nov 2026, see above — loss-analysis framework + monitoring aggregates + safe-update guardrails + daily loss report, 13th agent, relay-proof; 263/263 green).
-10. **Backtesting (Part 12)** — event-driven replay, walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards.
+10. **Backtesting (Part 12)** — DONE (28 Nov 2026, see below — full framework: walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards, regime split, shadow head, trust-gate re-tune procedure; re-tests Hawkes/CUSUM/PerpsPrior/perps/collinear learner; 287/287 green).
 11. **Prop-firm adapter (Part 13)** — configurable risk rules.
 12. **Telegram (Part 14)** — full command list, real data, audit logs, rate limiting, confirmations.
 13. **Hardening + docs (Parts 15, 18)** — tests green, install instructions, launch command, architecture docs.
