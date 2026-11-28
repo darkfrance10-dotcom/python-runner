@@ -45,6 +45,13 @@ jobs:
       - name: Run host (superviseur du bot)
         env:
           RUN_MINUTES: ${{ github.event.inputs.minutes || '340' }}
+          BOT_CMD: python3 -u predator_runner.py
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_AUTHORIZED_USER_ID: ${{ secrets.TELEGRAM_AUTHORIZED_USER_ID }}
+          TRADING_MODE: PAPER
+          LIVE_TRADING_ENABLED: "false"
+          INITIAL_CAPITAL: "1000"
+          SYMBOLS: BTCUSDT,ETHUSDT
         run: python -u host.py
 
       - name: Commit state back

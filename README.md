@@ -8,6 +8,20 @@
 - Repo : https://github.com/darkfrance10-dotcom/python-runner (PUBLIC)
 - Test ping sur Actions : **PASS** — run 46089971757, 19 s, « Yahoo OK depuis
   ce runner » (6E=F, dernier close 27 nov. 18:00 UTC, 1,0944).
+- **PROJECT PREDATOR branché (28 nov. 10:30)** : le bot crypto papier de
+  l'agent de Zod (`predator/`, BTC/ETH spot long-only, Binance WS, Telegram
+  /dashboard) tourne dans la chaîne never-stop via `predator_runner.py`.
+  Tests : **25/25 passent**. Mode PAPER forcé dans le code (le réel lève
+  une exception au démarrage). Capital simulé 1 000 $, risque max 25 %
+  par position / 50 % d'exposition / perte jour 3 % / drawdown 10 %.
+  **Reste à faire : mettre les 2 secrets Telegram** (voir ci-dessous) —
+  sans eux, le lanceur bascule sur le placeholder en attendant.
+  Gate de confiance : le modèle ne trade qu'après avoir battu la baseline
+  (t ≥ 2, ≥ 30 échantillons indépendants) — ça prend des jours de flux,
+  jusque-là le bot observe et ne trade pas (c'est voulu).
+  Limite connue : chaque relais 6 h remet à zéro l'apprentissage en
+  mémoire (régime ~3 h de chauffe, modèles en ligne) — les positions et
+  le capital survivent dans `state/predator/paper.db`.
 - Prochain signal : lun. 30 nov. 09:15 UTC, règlement 16:05 UTC (lun-ven).
 - **Chaîne never-stop PROUVÉE** : run test 3 min 46090618630 SUCCESS
   (3 passages bot, arrêt propre, 0 relance) → run suivant 46090892966
@@ -17,9 +31,18 @@
 
 ## VPS « qui ne s'arrête (presque) jamais » — never-stop
 
-- `bot.py` = le bot (placeholder pour l'instant — l'agent de Zod le
-  remplace, contrat dans `BOT_CONTRACT.md`). `host.py` = superviseur
-  (relance le bot en cas de crash, arrêt propre à 5 h 40).
+- `predator_runner.py` = lanceur du bot : PROJECT PREDATOR
+  (`predator/main.py`, contrat d'origine dans `BOT_CONTRACT.md`) si les
+  secrets Telegram sont présents, sinon repli sur le placeholder `bot.py`.
+  `host.py` = superviseur (relance le bot en cas de crash, arrêt propre
+  à 5 h 40). État durable du bot : `state/predator/` (paper.db,
+  predictions.db, models/) committé en fin de run ; ticks bruts dans
+  /tmp (éphémère, jamais committé).
+- **Secrets Telegram requis** (Settings → Secrets → Actions) :
+  `TELEGRAM_BOT_TOKEN` (token BotFather, à régénérer si exposé) et
+  `TELEGRAM_AUTHORIZED_USER_ID` (ID numérique, via @userinfobot).
+  Sans eux le bot ne démarre pas — le lanceur garde la chaîne en vie
+  avec le placeholder.
 - `never-stop.yml` : run de 5 h 40, puis le run se relance tout seul ;
   cron toutes les 6 h + `watchdog.yml` toutes les 30 min en filet.
   Trou résiduel : ~1-3 min par relais. Kill-switch : créer `state/STOP`.

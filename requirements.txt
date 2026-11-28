@@ -1,2 +1,8 @@
 requests==2.32.3
 pandas==2.2.3
+# PROJECT PREDATOR (bot crypto papier, dossier predator/)
+python-telegram-bot>=21
+python-dotenv>=1.0
+numpy>=1.26
+websockets>=12
+aiohttp>=3.9
