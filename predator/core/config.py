@@ -7,6 +7,18 @@ class Config:
     live_trading_enabled: bool = False
     initial_capital: float = 1000.0
     taker_fee: float = 0.0004
+    maker_fee: float = 0.0002    # Stage 7 (Part 9) — resting-limit (maker)
+    # fee; a parameter, not a measured exchange fee schedule. OKX-style
+    # maker < taker; both are configurable per deployment.
+    impact_kappa_bps: float = 10.0  # Stage 7 — linear temporary impact:
+    # impact_bps = kappa * participation (taking 100% of the side's
+    # offered depth moves the price 10 bps against you). A modelling
+    # choice, not a measured market constant (AUDIT.md §13).
+    twap_participation: float = 0.10  # Stage 7 — max fraction of the
+    # side's offered depth one TWAP child may take.
+    funding_interval_s: float = 28800.0  # Stage 7 — OKX perps funding
+    # interval (8 h). The rate itself is never assumed: it must arrive
+    # from the OKX funding feed; a missing rate is recorded, not invented.
     latency_ticks: int = 1
     horizon: int = 30          # ticks
     max_risk_per_trade: float = 0.005
@@ -47,6 +59,12 @@ class Config:
             raise ValueError("Config.min_fill_fraction must be in (0, 1]")
         if self.error_halt_threshold < 1 or self.feed_stale_halt_s <= 0:
             raise ValueError("Config.error_halt_threshold / feed_stale_halt_s invalid")
+        if self.maker_fee < 0 or self.taker_fee < 0 or self.impact_kappa_bps < 0:
+            raise ValueError("Config.maker_fee / taker_fee / impact_kappa_bps must be >= 0")
+        if not 0.0 < self.twap_participation <= 1.0:
+            raise ValueError("Config.twap_participation must be in (0, 1]")
+        if self.funding_interval_s <= 0:
+            raise ValueError("Config.funding_interval_s must be > 0")
 
 def telegram_token():
     return os.environ.get("TELEGRAM_BOT_TOKEN")  # never hardcoded

@@ -117,8 +117,16 @@ class ArbiterAgent(Agent):
             self._positions_known = True
             sym = str(p.get("symbol", "BTCUSDT"))
             if p.get("kind") == "open":
-                self._positions[sym] = (abs(float(p["qty"]) * float(p["price"])),
-                                        float(p.get("ts", 0.0)))
+                # ``qty`` is the FILLED qty (Stage 7 fix). Repeated open
+                # fills for one symbol (TWAP children, limit remainders)
+                # accumulate into one notional; overwriting would
+                # understate the exposure after the first child.
+                add = abs(float(p["qty"]) * float(p["price"]))
+                if sym in self._positions:
+                    prev, ots = self._positions[sym]
+                    self._positions[sym] = (prev + add, ots)
+                else:
+                    self._positions[sym] = (add, float(p.get("ts", 0.0)))
             elif p.get("kind") == "close":
                 self._positions.pop(sym, None)
         elif msg.topic == TOPIC_EVALUATED:

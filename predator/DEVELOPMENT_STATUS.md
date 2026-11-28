@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~19:00 CET — Stage 6 DONE (full Part 8 ARBITER + SURVIVOR, 194/194 green).
+Last update: 28 Nov 2026 ~20:00 CET — Stage 7 DONE (full Part 9 advanced execution engine, 223/223 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -731,6 +731,136 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
 - The fill-qty record gap (§12.7) is Stage 7's first fix: the fill
   payload must carry the actually filled qty.
 
+## Stage 7 — Execution engine (Part 9) — DONE (28 Nov 2026)
+
+### 7a. Fill-record bug — FIXED (first, before anything else)
+- `order.fill` records (ledger + bus + positions fed to SURVIVOR) now
+  carry the FILLED qty (`qty` / `filled_qty`), with the requested qty
+  kept separately (`requested_qty`) and `remaining_qty` reported.
+  Proven by `test_fill_record_bug_regression_partial_fill_notional`:
+  approved 6.0, thin book fills 5.0 @ avg 100.025 → record `qty 5.0 /
+  requested 6.0 / PARTIALLY_FILLED`, SURVIVOR notional 500.125 (not
+  600). Same assertion end to end (see 7d). Stage 6 §12.7 CLOSED.
+- Supporting fixes: `Survivor.on_fill` ACCUMULATES repeated open fills
+  for one symbol/side at the weighted-average entry (TWAP children,
+  limit remainders) instead of overwriting; `ArbiterAgent` accumulates
+  the notional the same way. Close fills now carry the EXIT price from
+  the ledger (the old code reported the entry price).
+- Two real bugs found by the new tests and fixed without weakening any
+  test: zero-fill WORKING/CANCELLED records carried `kind: "open"` and
+  counted as phantom fills (now `kind: "order"`); the IOC path emitted
+  the partial fill twice (now one fill event, one bus message — the
+  final status is decided before emitting). See AUDIT.md §13.6.
+
+### 7b. Complete execution model — DONE
+- New pure module `predator/core/execution_engine.py` (`Order` /
+  `BookView` / `WorkingOrder` / `Fill` / `ExecutionEngine` /
+  `FundingLedger` / `split_twap`) — no I/O, no bus, no network, no wall
+  clock. Full spec with parameters + approximations: AUDIT.md §13.1.
+- Order types: MARKET (walks the contra side) and LIMIT. A limit that
+  is marketable on arrival crosses as TAKER (v1 semantics kept); a
+  resting limit fills ONLY on a STRICT trade-through (ask < limit buy /
+  bid > limit sell) as MAKER at the limit price — touch never fills.
+  Taker fee 0.0004, maker fee 0.0002 (`Config`).
+- Spread/slippage: signed slippage vs the mid of the book AT EXECUTION
+  TIME, split into walk vs impact components; scale-free (same book
+  shape at 2x prices gives the same bps).
+- Queue priority: honest approximation — `queue_ahead` = depth on our
+  side at-or-better than the limit when the order rests, consumed each
+  tick by the opposing aggressive volume before we can fill; true
+  per-order queue position is unmeasurable from public L2 data (Stage 5
+  finding, same as cancels). `queue_ahead` is reported on every fill.
+- Partial fills + TIF: GTC rests until filled (no expiry in this stage),
+  IOC fills what it can on the arrival tick and cancels the rest, FOK
+  fills everything or nothing (arrival-fillable gate). A market order's
+  remainder after the book is exhausted is cancelled, never invented.
+- Liquidity: a fill never exceeds the depth the book offers at the
+  relevant levels, further capped by `max_participation` (1.0 default).
+- Market impact: linear temporary impact `impact_bps = 10.0 *
+  participation` (participation = filled / total depth offered on the
+  side), charged to SUBSEQUENT fills in the same parent order's window
+  (first fill pays the walk price only); passive fills add no impact;
+  resets when the parent completes. Kappa 10 bps is a modelling choice,
+  not a measured constant. Monotonicity measured (§13.4).
+- Latency: order decided at tick t arrives at t + `latency_ticks` (1);
+  the engine raises on a pre-arrival book, the agent gates on it.
+  No-lookahead proven at engine + agent level (fills unchanged when
+  later ticks change).
+- Funding: `FundingLedger.accrue` charges open perps positions per
+  interval from the OKX funding rate when supplied (`market.funding`
+  topic, new in the vocabulary, + `apply_funding`); a `None` rate
+  records `status: "unavailable"` and charges 0 — never invented.
+  Payment = `side * qty * price * rate` (long pays a positive rate).
+- TWAP splitter: `split_twap` (N equal slices, exact sum), one child
+  market order per tick capped at 10% of the side's offered depth,
+  unfilled child qty rolls forward. Measured on a SYNTHETIC ladder
+  book: immediate 6.0 avg 100.459167 (45.92 bps) vs TWAP 4×1.5 avg
+  100.029377 (2.94 bps) — ~43 bps cheaper, with impact accumulating
+  monotonically across children (AUDIT.md §13.3). Caveat stated in the
+  test and the audit: the paper book replenishes between ticks, so the
+  saving would be smaller on a real book.
+
+### 7c. Agent wiring — DONE
+- `ExecutionAgent` rewritten around the engine (same veto gate — the
+  single `order.approved` + `survivor_approved: True` entry point for
+  EVERY new order type/path; forged limit and forged TWAP approvals
+  rejected and counted, zero fills). Consumes `order.approved`
+  (order_type / limit_price / tif / execution=twap / twap_slices;
+  absent fields default to an immediate market order — the Stage 4/5/6
+  contract) and emits `order.fill` (filled qty, avg price, fees,
+  slippage, impact, remaining qty, status) + `account.equity`
+  (now also carrying `funding_paid`). Position tracking in SURVIVOR
+  consumes the corrected fill records (see 7a). `PaperAccount` gained
+  `open_filled` / `add_to_position` (engine-computed fills; stops /
+  targets set from the first fill's entry, never moved by later
+  children); the backtest's `open`/`close` are untouched. New bus topic
+  `market.funding` for the Stage 8 runtime to wire from OKX Funding
+  events.
+
+### 7d. Tests — DONE
+- New `predator/tests/test_execution_stage7.py`: 29 tests — fill-bug
+  regression, limit strict-crossing (touch ≠ fill, cross = fill),
+  partial fills + GTC/IOC/FOK, queue priority, impact monotonicity,
+  latency, funding (canned rate + unavailable), TWAP vs immediate cost
+  (engine + agent), no-lookahead (engine + agent), funding via bus,
+  close-fill price, veto for new paths, end-to-end ARBITER → SURVIVOR →
+  partial fill → notional match.
+- Full suite: **223 passed from the repo root (100.35 s) AND 223 passed
+  from inside `predator/` (99.44 s)** — `/tmp/pred-stage3-venv`
+  (pytest 9.2.0), 28 Nov 2026. Breakdown: 194 Stage 1–6 + 29 new
+  Stage 7. No regressions, no existing test touched. Also 29/29 with
+  hostile bracketed-IPv6 `no_proxy` set. All results synthetic where
+  market data is involved.
+
+### Stage 7 — what remains / deferred
+- **GTC orders have no expiry** (v1 had a 30 s TTL) — a working order
+  that never trades stays WORKING; expiry/cancel wiring is Stage 8
+  runtime work.
+- **TWAP children are always market orders** — a limit parent with
+  `execution: twap` is accepted as a plain limit (documented); a
+  passive TWAP is not modeled.
+- **The paper book replenishes between ticks** — TWAP savings are
+  measured under that assumption (AUDIT.md §13.1).
+- **Queue position stays an approximation**; **impact kappa (10 bps)
+  is uncalibrated** — both need real fills / real data (Stage 10).
+- **Funding accrues only on `market.funding` messages** — no funding
+  timer in the agent yet; Stage 8 wires it from OKX Funding events.
+- **The `order.approved` flag remains the trust anchor** (Stage 6
+  §12.7) — unchanged, extended to the new paths.
+- `run_core_paper.py` / `run_recorded` still run the single-horizon
+  LPI; wiring the agent system (now with the full execution engine)
+  into the paper runtime is Stage 8 work.
+
+### Stage 8 prerequisites (now satisfied)
+- The execution engine is complete (market/limit, queue, partial
+  fills, impact, latency, funding, TWAP) and wired through the agent
+  bus with veto coverage intact; fill records are accurate.
+- Stage 8 needs to: wire `build_system` + `Orchestrator.run` into the
+  paper runtime (`run_core_paper.py` / a new runner), wire RADAR perps
+  Funding events to `market.funding`, add GTC expiry, persist working
+  orders + the paper ledger across 6 h relays (audit F-02/F-12 family),
+  and start the live recorder (Stage 1) so Stage 10 has real data.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -739,7 +869,7 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
 4. **Agents (Part 4)** — DONE (28 Nov 2026, see above — 11 quant-module agents, typed message bus, orchestrator with per-agent timeouts, SURVIVOR absolute veto with persisted risk state (F-02 closed), MACRO NoOp/file providers, MEMORY SQLite recall).
 5. **Opportunity discovery + evaluation (Part 5)** — DONE (28 Nov 2026, see above — 14 detection types + EVALUATOR agent + calibrated evaluation; LIQUIDITY true cancel tracking closed as a limitation, proxy only).
 6. **ARBITER + SURVIVOR (Part 8)** — DONE (28 Nov 2026, see above — full decision engine BUY/SELL/WAIT/REJECT with replayable decisions, complete SURVIVOR enforcement incl. sizing, correlation, leverage, emergency halt + manual-resume-only un-halt, persisted risk state v2).
-7. **Execution engine (Part 9)** — realistic paper fills: queue, partial fills, slippage, impact, latency, funding.
+7. **Execution engine (Part 9)** — DONE (28 Nov 2026, see below — realistic paper fills: queue, partial fills, slippage, impact, latency, funding).
 8. **Paper trading (Part 10)** — PAPER only, ledger, equity/drawdown; state persisted across 6 h relays.
 9. **Learning from losses (Part 11)** — error analysis, model monitoring, no auto size-up after losses.
 10. **Backtesting (Part 12)** — event-driven replay, walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards.

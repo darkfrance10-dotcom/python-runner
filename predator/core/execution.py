@@ -31,6 +31,29 @@ class PaperAccount:
         self.pos = Position(side, filled, px, stop, target, tick.ts)
         return True
 
+    def open_filled(self, side, qty, price, fee_rate, ts, stop, target):
+        """Open a position at an ENGINE-computed fill (Stage 7): ``qty``
+        is the FILLED qty and ``price`` the fill avg price (limit/maker
+        and TWAP fills do not walk the book here — the engine already
+        did). Returns False on a zero fill."""
+        if qty <= 0 or price <= 0: return False
+        fee = qty * price * fee_rate
+        self.cash -= fee; self.fees_paid += fee
+        self.pos = Position(side, qty, price, stop, target, ts)
+        return True
+
+    def add_to_position(self, qty, price, fee_rate):
+        """Add a later fill of the same parent order (TWAP child, limit
+        remainder) to the open position: weighted-average entry. Stop /
+        target stay as set by the FIRST fill (documented, AUDIT.md §13)."""
+        if self.pos is None or qty <= 0 or price <= 0: return False
+        fee = qty * price * fee_rate
+        self.cash -= fee; self.fees_paid += fee
+        p = self.pos
+        p.entry = (p.qty * p.entry + qty * price) / (p.qty + qty)
+        p.qty += qty
+        return True
+
     def close(self, tick, reason):
         p = self.pos
         levels = tick.bids if p.side > 0 else tick.asks

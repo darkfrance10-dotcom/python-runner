@@ -1255,3 +1255,160 @@ AND 194 passed from inside ``predator/`` (100.39 s)** —
 Stage 1–5 + 62 new Stage 6. No regressions, no existing test touched.
 Also 62/62 with hostile bracketed-IPv6 ``no_proxy`` set. All results
 synthetic where market data is involved.
+
+---
+
+## 13. Stage 7 — Advanced execution engine, full Part 9 (28 Nov 2026)
+
+All numbers below are SYNTHETIC (no real recorded data exists yet —
+the first recording run is Stage 8; every keep must be re-confirmed
+on real data in Stage 10). New pure module ``core/execution_engine.py``
+(``Order`` / ``BookView`` / ``WorkingOrder`` / ``Fill`` /
+``ExecutionEngine`` / ``FundingLedger`` / ``split_twap``); the agent
+(``core/agents/execution_agent.py``) rewired around it;
+``core/execution.py`` extended with ``open_filled`` /
+``add_to_position`` (the backtest's ``open``/``close`` are untouched);
+new bus topic ``market.funding``. No existing test was weakened; two
+real bugs were found and fixed by the new tests themselves (see §13.6).
+
+### 13.1 Execution model spec (parameters + approximations, stated)
+
+| piece | model | parameters (``core/config.py``) |
+|---|---|---|
+| Market order | walks the contra side of the ARRIVAL book; never more than the depth offered; capped by ``max_participation`` (default 1.0 = no cap beyond the book) | ``taker_fee`` 0.0004 |
+| Limit order, arrival | marketable (ask <= limit buy / bid >= limit sell) crosses as TAKER on arrival — the v1 semantics (``execution/paper_executor.py`` ``_try_fill``) | ``taker_fee`` 0.0004 |
+| Limit order, resting | fills ONLY on a STRICT trade-through (ask < limit buy / bid > limit sell) as MAKER at the limit price; touch (ask == limit) never fills | ``maker_fee`` 0.0002 |
+| Slippage | signed, vs the mid of the book AT EXECUTION TIME; reported split into walk component (``walk_slippage_bps``) and impact (``impact_bps``) | — |
+| Queue priority | APPROXIMATION (honest): true per-order queue position is unmeasurable from public L2 data (Stage 5, cancels). ``queue_ahead`` = depth on our side at prices at-or-better than the limit when the order rests; each later tick's opposing aggressive volume (``sell_vol`` for a buy limit) consumes the queue ahead first; our order fills only after the queue ahead is exhausted AND the market trades strictly through. Labelled an approximation everywhere; ``queue_ahead`` is reported on every fill. | — |
+| Partial fills / TIF | GTC rests until filled (no expiry in this stage); IOC fills what it can on the arrival tick, remainder cancelled; FOK fills everything on the arrival tick or nothing; a market order's remainder after the book is exhausted is cancelled, never invented | — |
+| Market impact | Linear temporary impact, ``impact_bps = impact_kappa_bps * participation`` with ``participation = filled / total depth offered on the contra side``. Charged to SUBSEQUENT fills in the same parent order's window (first fill pays the walk price only); passive fills add no impact; resets when the parent completes. | ``impact_kappa_bps`` 10.0 (a modelling choice, NOT a measured market constant) |
+| Latency | order decided at tick ``t`` arrives at ``t + latency_ticks``; the engine raises on a pre-arrival book and the agent gates on it | ``latency_ticks`` 1 |
+| Funding (perps) | ``FundingLedger.accrue`` charges open positions per interval from the OKX funding rate WHEN SUPPLIED (``market.funding`` topic / ``apply_funding``). A ``None`` rate records ``status: "unavailable"`` and charges 0 — a funding rate is NEVER invented. Payment (positive = we pay) = ``side * qty * price * rate``. | ``funding_interval_s`` 28800 (8 h) |
+| TWAP splitter | ``split_twap``: N equal child qtys (last takes the rounding remainder, slices sum exactly); one child market order per tick, each capped by ``twap_participation``; unfilled child qty rolls to the next child; the last child's cap-bound remainder is left unfilled, never chased | ``twap_participation`` 0.10 |
+
+Fill-record contract (the Stage 6 §12.7 bug, fixed): every fill
+carries ``qty`` == ``filled_qty`` (what actually filled) and
+``requested_qty`` separately, plus ``remaining_qty``, ``avg_price``,
+``fee`` / ``fee_rate`` / ``liquidity`` (taker/maker/none),
+``slippage_bps`` / ``walk_slippage_bps`` / ``impact_bps``,
+``participation``, ``queue_ahead`` and ``status`` (FILLED /
+PARTIALLY_FILLED / WORKING / CANCELLED / REJECTED). Zero-fill state
+records (WORKING / CANCELLED with no fill) carry ``kind: "order"`` so
+consumers filtering ``kind == "open"`` never count them as fills.
+``order.fill`` for a close carries the EXIT price from the ledger (the
+old agent code reported the entry price — fixed here too).
+
+Two paper-book assumptions, stated so Stage 10 can challenge them:
+(1) the book is treated as replenishing between ticks — each TWAP
+child / later tick sees a fresh snapshot, so the model does NOT
+deplete the book across ticks (a paper trade cannot move the recorded
+book); the TWAP saving below is measured under that assumption and
+would be smaller on a real book. (2) Stops/targets are set from the
+FIRST fill's entry and never move when later children average the
+entry in (documented in the agent).
+
+### 13.2 The fill-record bug fix (7a) — evidence
+
+Reproduction (``test_fill_record_bug_regression_partial_fill_notional``):
+approved BUY 6.0 at ts 70, execution tick 71 with 5.0 total ask depth.
+Before the fix the ``order.fill`` payload carried ``qty: 6.0`` while
+``PaperAccount`` held 5.0. After the fix the record is ``qty: 5.0``,
+``requested_qty: 6.0``, ``remaining_qty: 1.0``,
+``status: PARTIALLY_FILLED``, ``avg_price: 100.025`` (walk of 1.0 each
+at 100.005 / .015 / .025 / .035 / .045), and SURVIVOR's tracked
+notional is ``5.0 x 100.025 = 500.125`` — strictly below the requested
+600. The same assertion holds end to end (§13.5). Two supporting
+fixes ride with it: ``Survivor.on_fill`` now ACCUMULATES repeated
+open fills for one symbol/side (TWAP children, limit remainders) at
+the weighted-average entry instead of overwriting, and
+``ArbiterAgent`` accumulates the notional the same way — overwriting
+would have understated exposure after the first child.
+
+### 13.3 TWAP vs immediate (SYNTHETIC, measured)
+
+Ladder book (mid 100.00): asks 1.0 @ 100.005, 1.0 @ 100.05,
+1.0 @ 100.20, 1.0 @ 100.50, 20.0 @ 101.00 (24.0 offered). Order 6.0.
+
+| execution | avg price | slippage vs mid |
+|---|---|---|
+| immediate market 6.0 | **100.459167** | **45.92 bps** |
+| TWAP 4 x 1.5 (10% cap) | **100.029377** | **2.94 bps** |
+
+The TWAP saving is ~43 bps on this ladder — it comes from not walking
+the expensive deep levels at once. Each child filled exactly 1.5 at
+participation 0.0625 (<= 0.10 cap), and the impact accumulated
+monotonically inside the window (child avgs 100.020000 / 100.026251 /
+100.032503 / 100.038754 — each later child pays more than the first).
+The comparison is reproduced at the agent level (same numbers through
+the bus, 4 ticks) and at the engine level. Caveat, stated in the test
+and in §13.1: the book replenishes between ticks in this model.
+
+### 13.4 Market impact — measured monotonicity (SYNTHETIC)
+
+Same book (25.0 offered), kappa 10 bps, one window: a first fill of
+12.5 (participation 0.50) pays impact 0.0 and leaves 5.0 bps behind;
+an identical second fill pays ``impact_bps == 5.0`` and a worse avg
+price. A first fill of 25.0 (participation 1.00) leaves 10.0 bps.
+With kappa 0 the impact is 0. Slippage decomposes exactly:
+``slippage_bps == walk_slippage_bps + impact_bps`` (asserted to 0.01).
+
+### 13.5 End-to-end veto + partial fill (SYNTHETIC)
+
+Full 8-agent orch, planted edge (as Stage 6): ARBITER BUY, SURVIVOR
+approves 6.0, execution tick 71 made thin (5.0 ask depth) → open fill
+``qty 5.0 / requested 6.0 / PARTIALLY_FILLED / avg 100.025``;
+SURVIVOR notional 500.125 AND ARBITER notional 500.125 (both match the
+filled notional, not the requested 600). Forged limit and forged TWAP
+approvals (``survivor_approved: False``) are both rejected and counted
+(``rejected_forgeries == 2``), zero fills — the veto gate is the same
+single ``order.approved`` entry point for every new order type/path.
+
+### 13.6 Two real bugs found by the new tests (both fixed, no test weakened)
+
+1. **Zero-fill state records counted as open fills.** The WORKING
+   record emitted when a GTC limit rests carried ``kind: "open"`` with
+   ``qty: 0.0``, so a consumer filtering open fills saw a phantom
+   second fill (GTC test showed ``[2.0, 0.0, 4.0]``). Fixed: state
+   records carry ``kind: "order"`` (engine ``empty_fill``); real fills
+   keep ``kind: "open"``.
+2. **IOC double-emit.** The first version of the agent emitted the
+   partial IOC fill as PARTIALLY_FILLED and then re-emitted it as
+   CANCELLED — SURVIVOR would have counted the qty twice. Fixed: the
+   final status is decided BEFORE the single emit (one fill event, one
+   bus message).
+
+### 13.7 Known limitations (not silently dropped)
+
+- **GTC orders have no expiry in this stage** (v1 had a 30 s TTL).
+  A working order that never trades stays WORKING; expiry / cancel
+  wiring is a Stage 8 runtime concern.
+- **TWAP children are always market orders.** A limit parent with
+  ``execution: twap`` is accepted as a plain limit order (TWAP ignored,
+  documented in the agent); a passive TWAP is not modeled.
+- **The book replenishes between ticks** (§13.1) — TWAP savings are
+  measured under that assumption.
+- **Queue position is an approximation** (§13.1) — no public feed
+  exposes per-order queue data; the honest upgrade would be a venue
+  feed with individual order events, which does not exist for these
+  instruments.
+- **Impact kappa (10 bps) is a modelling choice**, not a measured
+  market constant; it must be calibrated on real fills (Stage 10).
+- **Funding accrues only when a ``market.funding`` message arrives**
+  (Stage 8 runtime wires it from OKX Funding events); no funding
+  timer exists in the agent yet.
+- **The ``order.approved`` flag remains the trust anchor** (Stage 6
+  §12.7): a forged approval WITH the flag is indistinguishable from a
+  real one. Same structural guarantee, extended to the new paths.
+
+### 13.8 Stage 7 test evidence
+
+New ``predator/tests/test_execution_stage7.py`` (29 tests: config 1,
+market fills 4, limit orders 4, impact 3, no-lookahead 1, funding 2,
+TWAP 2, agent fill-bug/latency/lookahead 3, agent limit/TIF 4, agent
+TWAP 2, agent funding 1, close-fill price 1, veto 1, end to end 1).
+**Full suite: 223 passed from the repo root (100.35 s) AND 223 passed
+from inside ``predator/`` (99.44 s)** — ``/tmp/pred-stage3-venv``
+(pytest 9.2.0), 28 Nov 2026. Breakdown: 194 Stage 1–6 + 29 new
+Stage 7. No regressions, no existing test touched. Also 29/29 with
+hostile bracketed-IPv6 ``no_proxy`` set. All results synthetic where
+market data is involved.

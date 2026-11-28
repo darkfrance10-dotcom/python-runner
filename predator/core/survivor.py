@@ -130,12 +130,26 @@ class Survivor:
     def on_fill(self, symbol: str, side: int, qty: float, price: float,
                 kind: str = "open") -> None:
         """Track a position from an EXECUTION fill (open adds, close
-        removes). The agent calls this on ``order.fill``."""
+        removes). The agent calls this on ``order.fill``. ``qty`` MUST
+        be the FILLED qty (Stage 7 fill-record fix). Repeated open fills
+        for the same symbol/side (TWAP children, limit remainders)
+        ACCUMULATE into one position at the weighted-average entry —
+        overwriting would understate the notional after the first child."""
         symbol = symbol.upper()
         if kind == "open":
-            self.positions[symbol] = {"side": int(side), "qty": float(qty),
-                                      "entry": float(price),
-                                      "notional": abs(float(qty) * float(price))}
+            if qty <= 0:
+                return
+            cur = self.positions.get(symbol)
+            if cur is not None and cur["side"] == int(side):
+                total = cur["qty"] + float(qty)
+                cur["entry"] = (cur["qty"] * cur["entry"]
+                                + float(qty) * float(price)) / total
+                cur["qty"] = total
+                cur["notional"] = abs(total * cur["entry"])
+            else:
+                self.positions[symbol] = {"side": int(side), "qty": float(qty),
+                                          "entry": float(price),
+                                          "notional": abs(float(qty) * float(price))}
         elif kind == "close":
             self.positions.pop(symbol, None)
 
