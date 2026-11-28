@@ -5,6 +5,11 @@ name: probe-exchanges
 # non-US VPS). Read-only, no secrets. Serialized probes, one at a time.
 on:
   workflow_dispatch:
+  push:
+    branches: [predator-v2]
+    paths:
+      - predator/probe_exchanges.py
+      - .github/workflows/probe-exchanges.yml
 
 jobs:
   probe:
