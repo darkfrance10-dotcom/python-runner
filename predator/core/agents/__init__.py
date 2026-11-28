@@ -16,7 +16,7 @@ string resolving differently by cwd). The Stage 0 audit's §6.1 sketch
 said ``agents/``; this placement is the same module set, nested one level
 deeper for the import reason above.
 
-Agent inventory (12):
+Agent inventory (13):
 - RADAR       ``radar.py``          market snapshots + feed health
 - HUNTER      ``hunter.py``         opportunity candidates (14 detection types, Stage 5)
 - EVALUATOR   ``evaluator.py``      per-candidate evaluation (Stage 5)
@@ -30,6 +30,8 @@ Agent inventory (12):
 - EXECUTION   ``execution_agent.py`` paper fills (SURVIVOR-approved only)
 - ARBITER     ``arbiter_agent.py``  BUY / SELL / WAIT / REJECT + reasons
 - SURVIVOR    ``survivor_agent.py`` absolute veto + persisted risk state
+- LOSS        ``loss_learning.py``  loss analysis + monitoring + safe updates
+  (Stage 9; ``../loss_analysis.py`` = the pure logic it wraps)
 
 Framework: ``messages.py`` (AgentMessage + topic vocabulary),
 ``bus.py`` (bounded pub/sub with counted drops), ``base.py`` (Agent),
@@ -52,6 +54,7 @@ from .execution_agent import ExecutionAgent
 from .flow import FlowAgent
 from .hunter import HunterAgent
 from .liquidity import LiquidityAgent
+from .loss_learning import LossAgent
 from .macro import (FileMacroProvider, MacroAgent, MacroProvider,
                     NoOpMacroProvider)
 from .memory import MemoryAgent, MemoryStore
@@ -74,4 +77,5 @@ __all__ = ["Agent", "MessageBus", "Orchestrator", "AgentMessage",
            "FileMacroProvider", "MacroProvider",
            "MemoryAgent", "MemoryStore", "PredictorAgent",
            "ExecutionAgent", "ArbiterAgent", "SurvivorAgent",
+           "LossAgent",
            "survivor_state_name", "build_system", "decide_full"]

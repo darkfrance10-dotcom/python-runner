@@ -41,12 +41,14 @@ import json
 import logging
 
 from ..horizons import MultiHorizonLPI
+from ..loss_analysis import DEMOTE_EXCESS, DEMOTE_MIN_N
 from ..persistence import (load_multi_horizon, load_regime,
                            save_multi_horizon, save_regime)
 from ..regime import RegimeEngine, vec_from_tick
 from ..types import Tick
 from .base import Agent
-from .messages import (TOPIC_FEED_HEALTH, TOPIC_FORECAST, TOPIC_MONITOR,
+from .messages import (TOPIC_FEED_HEALTH, TOPIC_FORECAST,
+                       TOPIC_LOSS_FEEDBACK, TOPIC_MONITOR,
                        TOPIC_REGIME, TOPIC_SNAPSHOT)
 
 log = logging.getLogger("predator.agents.quant")
@@ -60,7 +62,7 @@ def quant_state_name(name: str) -> str:
 
 class QuantAgent(Agent):
     name = "quant"
-    topics = (TOPIC_SNAPSHOT, TOPIC_FEED_HEALTH)
+    topics = (TOPIC_SNAPSHOT, TOPIC_FEED_HEALTH, TOPIC_LOSS_FEEDBACK)
 
     def __init__(self, bus=None, symbol: str = "BTCUSDT", horizons=None,
                  warmup_labels: int = 500, use_perps: bool = False,
@@ -148,6 +150,20 @@ class QuantAgent(Agent):
                         self.symbol)
 
     async def on_message(self, msg) -> None:
+        if msg.topic == TOPIC_LOSS_FEEDBACK:
+            # Stage 9 — loss-driven demotion through the EXISTING
+            # monitor path. QUANT re-checks the bar itself (the LOSS
+            # agent reports; QUANT decides): >= 20 resolved trades and
+            # a loss rate exceeding the stated expectation by >= 0.15.
+            # A forged / weak report demotes nothing.
+            head = str(msg.payload.get("head") or "")
+            n = int(msg.payload.get("n") or 0)
+            excess = float(msg.payload.get("excess") or 0.0)
+            mon = self.engine.monitors.get(head)
+            if mon is not None and n >= DEMOTE_MIN_N and excess >= DEMOTE_EXCESS:
+                mon.demote(str(msg.payload.get("reason")
+                               or "loss rate persistently above expectation"))
+            return
         if msg.topic == TOPIC_FEED_HEALTH:
             feeds = (msg.payload or {}).get("feeds") or {}
             feed = feeds.get(self.symbol)

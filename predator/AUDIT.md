@@ -1679,3 +1679,227 @@ from inside `predator/` (139.76 s)** — `/tmp/pred-stage3-venv`
 (pytest 9.2.0), 28 Nov 2026. Breakdown: 223 Stage 1–7 + 17 new
 Stage 8. No regressions, no existing test touched. All results
 synthetic where market data is involved.
+
+---
+
+## 15. Stage 9 — Learning from losses (Part 11) (28 Nov 2026)
+
+All numbers below are SYNTHETIC (constructed scenarios + hand-built
+ticks + the deterministic generator; no real recorded data exists
+yet). The framework is built on synthetic + recorded data by design;
+§15.7 lists exactly what real-data work it still needs.
+
+### 15.1 Classification rules (deterministic decision tree)
+
+`core/loss_analysis.py::classify_loss` — one primary class per loss,
+first firing rule wins, fired rules recorded in `class_reasons`:
+
+1. **`bad_execution`** — the trade lost money to the plumbing, not
+   the model. Fires on ANY of E1 slippage (max |entry|,|exit|
+   slippage ≥ 5× expected), E2 funding drag (funding paid ≥ 50% of
+   the loss), E3 partial fill (filled < 50% of requested — the
+   `min_fill_fraction` ARBITER threshold), E4 queue wait (decision →
+   open fill > 20 ticks).
+2. **`regime_change`** — R1: regime at exit ≠ regime at entry, both
+   known (not UNKNOWN). A flip into UNKNOWN is missing data, not a
+   change.
+3. **`bad_prediction`** — positive evidence of model failure ONLY.
+   P1 overconfidence (in this head/regime/p-bucket the realized
+   frequency over ≥ 10 matured outcomes is below the stated p by >
+   0.15), P2 out-of-distribution entry (≥ 2 features at |z| ≥ 3, or
+   any single feature at |z| ≥ 4, vs the analyzer's running entry
+   distribution), P3 misleading signals (an entry feature's
+   |contribution| ≥ 2× the mean |contribution| of that feature across
+   ≥ 5 past winning trades).
+4. **`normal_loss`** — everything else. A loss at stated p is
+   expected with probability (1 − p); a single clean 0.9-p loss is
+   expected ~10% of the time and is NOT a model failure. This is the
+   default, not the exception — the framework never treats every loss
+   as a model failure.
+
+Measured on constructed scenarios (Stage 9 tests): clean 0.9-p loss
+→ `normal_loss`; slippage 10 bps vs 2.0 expected (ratio exactly 5.0)
+→ `bad_execution` (E1); funding 0.6 of a 1.0 loss → `bad_execution`
+(E2); filled 2.0/6.0 → `bad_execution` (E3); 30-tick queue wait →
+`bad_execution` (E4); ACTIVE → STRESSED → `regime_change` (R1);
+0.9-p head realizing 0.5 over 20 outcomes → `bad_prediction` (P1,
+bucket n=21, realized 0.476); imbalance 0.9 vs a tight prior
+distribution → `bad_prediction` (P2); "flow" contribution 0.5 vs a
+0.1 winner mean → `bad_prediction` (P3); UNKNOWN → ACTIVE →
+`normal_loss` (no R1).
+
+### 15.2 What a LossAnalysis record carries
+
+Per losing trade: trade id / symbol / side / open+close ts / event
+day / realized pnl / entry+exit price / filled+requested qty / exit
+reason (stop/target/time); the failed prediction (head = chosen
+horizon, stated p, the head's calibration state at entry — skill /
+trust / status / n); regime at entry vs at exit (+ changed flag);
+OOD flag + flagged features (with z-scores) or `ood_unknown` when <
+10 prior entries; misleading signals (feature, entry contribution,
+winner mean); overconfidence verdict + bucket (head, regime,
+p-bucket, n, realized frequency); execution quality (entry/exit
+slippage, expected slippage, slippage ratio, partial-fill ratio,
+funding paid + share of loss, queue wait); detector type + its
+realized win rate / mean stated p (the MEMORY/OutcomeStore base-rate
+angle); primary class + fired rules; data provenance.
+
+Attribution source (found by the e2e test, not assumed): the ARBITER
+**decision** is what names the failed head — PREDICTOR re-emits a
+consensus every tick, so the consensus alone can be overwritten by a
+later one before the fill. The LOSS agent therefore subscribes to
+`decision` and takes head/p/evaluation from the BUY/SELL decision
+that caused the order (consensus/evaluation are fallbacks).
+
+Expected slippage is size-aware (found by the e2e test): the
+evaluator's cost model is sized for its own 0.1 qty, and comparing a
+5.0-qty fill's 2.5 bps against it gives a knife-edge ratio of exactly
+5.0 — a size effect, not an execution failure. The agent now walks
+the **decision-tick book** for the traded qty
+(`walk_book`, `core/execution.py`) and uses that as the expected
+one-way slippage (evaluation cost/2, then the 2.0 bps default, as
+fallbacks). A market order filled on the same book it was decided on
+therefore scores ratio ~1.0, as it should.
+
+### 15.3 Monitoring aggregates (measured, SYNTHETIC)
+
+`LossMonitor` (per-head / per-regime / per-detector loss rate vs the
+expected rate 1 − mean stated p; overconfidence trend = mean stated
+p − realized frequency; execution-cost trend = mean slippage ratio +
+mean funding share). Measured in the tests: a head stating 0.9 while
+realizing 0.5 over 20 trades shows loss rate 0.50 vs expected 0.10,
+excess +0.40 — flagged as a demotion candidate; a calibrated head
+(p=0.6, 12/20 wins, loss rate 0.40 = expected 0.40, excess 0.00) is
+NOT flagged. Loss rates are over ALL matured trades (1 loss in 20
+trades is a 0.05 rate, not 1.0 — asserted explicitly).
+
+Demotion goes through the EXISTING path: `CalibrationMonitor.demote()`
+is now the single demotion mechanism (the automatic skill demotion in
+`_maybe_transition` was refactored to call it; same status field,
+same events list, idempotent). The LOSS agent emits
+`quant.loss_feedback` with the evidence (n, loss rate, expected rate,
+excess); QUANT re-checks the bar itself (n ≥ 20, excess ≥ 0.15) and
+demotes — a weak report (n=5) or an unknown head demotes nothing
+(tested). Re-promotion stays the existing skill-based hysteresis
+path. No new silent mechanism exists.
+
+### 15.4 Safe online learning — bounds (measured)
+
+`SafeUpdater` (per-head log-odds offsets, `lr=0.05`):
+- `MAX_UPDATE_STEP = 0.01` — a proposed step of 0.5 is applied as
+  0.01 (damped, drift-tripped); 0.03 → 0.01 (damped, no drift);
+  0.005 passes unchanged. A single extreme outcome (p=0.99, y=0,
+  proposed −0.0495) is applied as −0.01 and logged.
+- `DRIFT_LIMIT = 0.05` — anything above it is damped AND flagged
+  `drift_tripped`, never applied silently at full strength.
+- Matured outcomes only: `apply_outcome(resolved=False)` raises
+  `ValueError`; the analyzer feeds it only from closed trades (an
+  open position drives no analysis and no update — tested).
+- **No size-up after losses, ever**: `loss_multiplier` is identically
+  1.0; `loss_adjusted_risk_per_trade` returns the base risk unchanged
+  after any streak. `Survivor.check_order` takes the multiplier and
+  raises `ValueError` on anything outside (0, 1] — a caller passing
+  1.5 fails closed. Sizing after 3 consecutive losses equals sizing
+  before, all else equal (tested at the `size_position` level and at
+  the `check_order` level). SURVIVOR reads the multiplier from the
+  LOSS agent via the `build_system` wiring (`survivor.loss_source`).
+- The bounded offsets are computed, logged, persisted and reported —
+  they are NOT injected into the live heads in this stage. The live
+  heads keep learning only from their own matured labels; the one
+  LIVE effect of loss learning is demotion (§15.3). Auto-applying
+  loss-driven offsets to live predictions needs out-of-sample
+  validation on real data (Stage 10).
+
+### 15.5 Daily loss report
+
+One typed dict per event-time day (`day = int(ts // 86400)`, the same
+day SURVIVOR uses), emitted as `loss.daily_report` at day rollover
+and buildable on demand via `LossAgent.daily_report(day)`:
+`{kind, day, data_provenance, n_losses, total_loss, counts_by_class,
+worst_losses (top 5 by pnl, full analyses), heads/detectors exceeding
+expectation, overconfidence_trend, execution_trend, actions_taken
+(demotions/feedback sent, damped updates)}`. `render_text` is the
+plain-text form Stage 12 renders in Telegram — no Telegram code here.
+Measured shape in the tests: 3 losses (pnl −1/−5/−2) →
+`counts_by_class {bad_prediction: 0, bad_execution: 1, regime_change:
+1, normal_loss: 1}`, `total_loss −8.0`, worst first `l2 (−5.0)`.
+
+### 15.6 End-to-end + relay (measured, SYNTHETIC)
+
+Injected-loser run (hand-built ticks, injected trusted consensus —
+the Stage 8 pattern, because the real QUANT path stays UNTRUSTED on
+the synthetic edge, §14.7): BUY 6.0 at ts 70 → partial fill 5.0 @
+100.025 at 71 → price falls to the stop at 72 → 1 trade, reason
+`stop`, pnl **−2.0494** → exactly 1 `LossAnalysis`, class
+`normal_loss` (head `very_short`, p 0.9, clean execution, regime
+UNKNOWN at entry, no OOD/misleading/overconfidence evidence),
+`consecutive_losses 1`, `size_multiplier 1.0`, day-0 report with 1
+loss. CLI smoke: synthetic 300 ticks, 0 trades, equity 1000.0, the
+`loss_analysis` section present with empty counts.
+
+Relay: run A 0..71 (position open, 0 losses) → stop → run B 72..79
+on the same state dir → 1 trade, `stop`, ledger identical to the
+uninterrupted run, and the loss records identical (worst losses +
+counts by class equal). Two relay bugs found by this test and fixed:
+(1) queue wait was measured decision → close (hold time), which
+flags every multi-day trade — now decision → open fill; (2) the
+captured `calibration_state` compared unequal across a relay only
+because monitor tuples become lists in JSON — the agent now captures
+contexts in JSON-normal form.
+
+### 15.7 What still needs real data
+
+- **Trust-gate re-tune (Stage 8 §14.7, still open).** The real QUANT
+  path essentially never trades on the synthetic edge (very_short
+  skill swings −0.10…+0.31, `trusted()` True only at the tick-18000
+  checkpoint; 1000-label window caps n_eff ≤ 33.3). All Stage 9
+  lifecycle evidence therefore uses the injected-consensus pattern;
+  the gate was NOT weakened. Re-tuning needs: live recordings
+  (`state/predator/raw/`, the Stage 8 recorder is wired but no live
+  run was made), then measuring per-head skill / n_eff / t-stat on
+  REAL labels, and only then deciding whether the window (1000),
+  `min_n_eff` (20) or the trust thresholds (skill 0.005, t ≥ 2) move —
+  with the same OOS discipline as Stages 2–3. This is a
+  parent/operator decision; the v2 runtime is NOT wired into the live
+  chain (merge decision after Stage 13).
+- **OOD reference distribution.** The OOD flag compares entries
+  against the analyzer's own running entry distribution, NOT the
+  head's training distribution (the EWZ normalizers are not exposed
+  per tick). Wiring the head's EWZ stats in is Stage 10 work, once
+  real entries exist in volume.
+- **Per-head loss-rate bars on real trades.** The demotion bar
+  (n ≥ 20, excess ≥ 0.15) and the overconfidence bar (n ≥ 10, gap >
+  0.15) were set by judgement on synthetic scenarios, not fitted —
+  they need re-checking once real losing trades accumulate (a head
+  with 20 real trades is a different evidence base than 20
+  constructed ones). Same for the E1 5× / E2 50% / E4 20-tick
+  thresholds: sane defaults, not fitted constants.
+- **Calibration offsets auto-application.** The bounded offsets are
+  computed and reported but not applied to live heads. Enabling that
+  needs OOS validation on real data first (Stage 10): apply the
+  offset to a shadow head, measure Brier skill vs the live head, and
+  only then promote it.
+- **Loss volume.** Everything above was exercised on 1–21 trades.
+  The monitoring aggregates (per-regime / per-detector rates,
+  overconfidence trend, execution-cost trend) only become meaningful
+  at tens of resolved trades per bucket — the framework reports
+  `insufficient` honestly until then (buckets need n ≥ 10, demotion
+  n ≥ 20).
+
+### 15.8 Stage 9 test evidence
+
+New `predator/tests/test_loss_learning_stage9.py` (23 tests:
+classification 7, overconfidence/OOD/misleading 3, winner/no-
+analysis 1, monitoring 2, no-size-up 1, drift guard 1, in-flight
+refusal 1, demotion path 2, persistence 2, report 1, e2e 2).
+One existing test updated, not weakened: the Stage 4 agent-
+conformance test now expects 13 agents (LOSS joined) — the count
+changed because a real agent was added.
+**Full suite: 263 passed from the repo root (139.97 s) AND 263 passed
+from inside `predator/` (138.34 s)** — `/tmp/pred-stage9-venv`
+(Python 3.12.3, pytest 9.2.0, numpy 1.26.4), 28 Nov 2026. Breakdown:
+240 Stage 1–8 + 23 new Stage 9. No regressions. All results
+synthetic where market data is involved. (Note: the venv is new —
+the Stage 8 `/tmp/pred-stage3-venv` was lost with the /tmp reset;
+rebuilt from `predator/requirements.txt`.)
+

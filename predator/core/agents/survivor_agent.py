@@ -76,6 +76,11 @@ class SurvivorAgent(Agent):
         self.peak = self.cfg.initial_capital
         self._day: int | None = None
         self._was_halted = False
+        # Stage 9 — loss-learning size guardrail: the LOSS agent (wired
+        # by build_system) reports the sizing multiplier after a loss
+        # streak. It is identically 1.0 (losses never raise size) and
+        # check_order enforces 0 < m <= 1; None means "no loss agent".
+        self.loss_source = None
         if store is not None:
             self._load()
 
@@ -258,10 +263,16 @@ class SurvivorAgent(Agent):
         price = float(p.get("price_ref") or 0.0)
         sl_bps = float(p.get("sl_bps") or 25.0)
         intended = p.get("intended_size")
+        # Stage 9 — loss-streak size multiplier (identically 1.0:
+        # losses never raise size; check_order enforces the bound).
+        mult = 1.0
+        if self.loss_source is not None:
+            mult = float(self.loss_source.size_multiplier())
         result = self.sv.check_order(
             self.equity, self.peak, price, str(p.get("symbol", "BTCUSDT")),
             sl_bps=sl_bps,
-            intended_qty=(float(intended) if intended else None))
+            intended_qty=(float(intended) if intended else None),
+            loss_multiplier=mult)
         if not result["approved"]:
             reason = result["veto_reason"] or "risk check failed"
             self.emit(TOPIC_VETO, {"symbol": p.get("symbol", "BTCUSDT"),

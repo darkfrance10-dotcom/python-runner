@@ -107,16 +107,16 @@ def test_bus_backpressure_drops_are_counted_not_blocking():
 
 # ------------------------------------------------------- interface conformance
 def test_agent_interface_conformance_all_eleven(tmp_path):
-    # Stage 5: the system now has 12 agents — EVALUATOR (Part 5
-    # evaluation layer) joined between HUNTER and ARBITER. The name
-    # "all_eleven" is kept for the Stage 4 test's identity; the count
-    # below is the Stage 5 inventory.
+    # Stage 9: the system now has 13 agents — LOSS (Part 11 loss
+    # learning) joined after EXECUTION. The name "all_eleven" is kept
+    # for the Stage 4 test's identity; the count below is the Stage 9
+    # inventory.
     orch = build_system(memory_db=str(tmp_path / "memory.db"))
-    assert len(orch.agents) == 12
+    assert len(orch.agents) == 13
     names = {a.name for a in orch.agents}
     assert names == {"radar", "hunter", "evaluator", "flow", "liquidity", "quant",
                      "macro", "memory", "predictor", "execution",
-                     "arbiter", "survivor"}
+                     "arbiter", "survivor", "loss"}
     for agent in orch.agents:
         assert isinstance(agent, Agent)
         assert callable(agent.on_message) and callable(agent.tick)

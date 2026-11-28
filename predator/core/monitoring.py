@@ -183,6 +183,30 @@ class CalibrationMonitor:
         return out
 
     # ------------------------------------------------------------ demotion
+    def demote(self, reason: str = "") -> bool:
+        """Explicit demotion to observe-only through the ONE demotion
+        mechanism (same status field, same events list as the automatic
+        skill demotion in ``_maybe_transition``). Idempotent: demoting
+        an already observe-only head is a no-op returning False.
+        Stage 9: the loss-feedback path calls this when a head's
+        realized loss rate persistently exceeds its stated probability
+        — the evidence travels in the event, and re-promotion stays
+        the existing skill-based hysteresis path (never a second,
+        silent mechanism)."""
+        if self.status == "observe_only":
+            return False
+        self.status = "observe_only"
+        self._last_transition_n = self.n_total
+        ev = {"kind": "demoted", "n": self.n,
+              "n_eff": round(self.n_eff, 1),
+              "skill": (round(self.brier_skill()[2], 4)
+                        if self.brier_skill() is not None else None),
+              "reason": str(reason)}
+        self.events.append(ev)
+        log.warning("calibration demoted h=%s (%s)", self.horizon,
+                    reason or "skill below threshold")
+        return True
+
     def _maybe_transition(self):
         bs = self.brier_skill()
         if bs is None or self.n_eff < self.min_n_eff:
@@ -196,13 +220,7 @@ class CalibrationMonitor:
             return
         skill = bs[2]
         if self.status == "live" and skill < self.demote_skill:
-            self.status = "observe_only"
-            self._last_transition_n = self.n_total
-            ev = {"kind": "demoted", "n": self.n, "n_eff": round(self.n_eff, 1),
-                  "skill": round(skill, 4)}
-            self.events.append(ev)
-            log.warning("calibration demoted h=%s skill=%.4f n_eff=%.1f",
-                        self.horizon, skill, self.n_eff)
+            self.demote(f"rolling skill {skill:.4f} < {self.demote_skill}")
         elif (self.status == "observe_only" and not self.forced_observe_only
                 and skill > self.repromote_skill):
             self.status = "live"

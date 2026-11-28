@@ -190,12 +190,24 @@ class Survivor:
     # ------------------------------------------------------------ full order check
     def check_order(self, equity: float, peak: float, price: float,
                     symbol: str, sl_bps: float = 25.0,
-                    intended_qty: float | None = None) -> dict:
+                    intended_qty: float | None = None,
+                    loss_multiplier: float = 1.0) -> dict:
         """The single enforcement entry point for a new order. Returns
         {"approved", "qty", "notional", "reasons", "caps_applied",
         "veto_reason"}. An approved qty is NEVER larger than the
         ARBITER's intended size (the arbiter's size is a ceiling;
-        SURVIVOR finalizes). Every veto names its reason."""
+        SURVIVOR finalizes). Every veto names its reason.
+
+        Stage 9 — ``loss_multiplier`` scales ``risk_per_trade`` after
+        losses and is GUARDED: it must satisfy ``0 < m <= 1`` or this
+        raises ValueError. Losses can never raise position size (the
+        loss-learning multiplier is identically 1.0 — no martingale,
+        no recovery sizing); a caller passing > 1 is a bug, and it
+        fails closed here instead of sizing up."""
+        if not (0.0 < float(loss_multiplier) <= 1.0):
+            raise ValueError(
+                f"loss_multiplier must be in (0, 1], got {loss_multiplier!r} "
+                "(losses must never raise position size)")
         out: dict = {"approved": False, "qty": 0.0, "notional": 0.0,
                      "reasons": [], "caps_applied": [], "veto_reason": None}
         if self.halted:
@@ -209,7 +221,7 @@ class Survivor:
         stop_dist = stop_distance(price, sl_bps)
         sized = size_position(
             equity, price, stop_dist,
-            risk_per_trade=self.c.max_risk_per_trade,
+            risk_per_trade=self.c.max_risk_per_trade * float(loss_multiplier),
             max_leverage=self.c.max_leverage,
             max_symbol_exposure=self.c.max_symbol_exposure,
             max_total_exposure=self.c.max_total_exposure,

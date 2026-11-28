@@ -430,6 +430,7 @@ class PaperRuntime:
             "feed_health": self.radar.health_snapshot(self._last_ts),
             "memory_rows": self._memory_rows(),
             "evaluator_outcomes": self.orch.by_name["evaluator"].evaluator.outcomes.summary(),
+            "loss_analysis": self.orch.by_name["loss"].report_summary(),
         }
 
     def _memory_rows(self) -> int | None:

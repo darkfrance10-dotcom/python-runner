@@ -1,4 +1,4 @@
-"""Stage 4 — system builder: wire all 11 agents onto one bus.
+"""Stage 4 — system builder: wire all 13 agents onto one bus.
 
 The single place that assembles the full pipeline, so tests and the
 Stage 8 runtime build the same system instead of each hand-rolling one:
@@ -9,6 +9,9 @@ Stage 8 runtime build the same system instead of each hand-rolling one:
     HUNTER -> EVALUATOR -> ARBITER (Stage 5: evaluated candidates gate
     the decision when one exists for the tick)
     ARBITER -> SURVIVOR -> EXECUTION -> (fills / equity back to SURVIVOR)
+    EXECUTION -> LOSS (Stage 9: every realized loss becomes a
+    LossAnalysis; loss feedback reaches QUANT, the size guardrail
+    reaches SURVIVOR)
 
 Registration order is the pump's delivery order within a round; the
 message flow itself is defined by topics, not by this list.
@@ -31,6 +34,7 @@ from .execution_agent import ExecutionAgent
 from .flow import FlowAgent
 from .hunter import HunterAgent
 from .liquidity import LiquidityAgent
+from .loss_learning import LossAgent
 from .macro import MacroAgent, NoOpMacroProvider
 from .memory import MemoryAgent
 from .orchestrator import Orchestrator
@@ -58,6 +62,12 @@ def build_system(bus: MessageBus | None = None, store=None,
     """
     cfg = cfg or Config()
     orch = Orchestrator(bus or MessageBus())
+    survivor = SurvivorAgent(cfg=cfg, store=store, name=name,
+                             timeout_s=agent_timeout_s)
+    loss = LossAgent(timeout_s=agent_timeout_s, store=store, name=name)
+    # Stage 9 — the loss-streak size guardrail: SURVIVOR reads the
+    # LOSS agent's multiplier (identically 1.0) at every decision.
+    survivor.loss_source = loss
     agents = [
         RadarAgent(timeout_s=agent_timeout_s, store=store, name=name),
         FlowAgent(timeout_s=agent_timeout_s, store=store, name=name),
@@ -75,10 +85,10 @@ def build_system(bus: MessageBus | None = None, store=None,
         PredictorAgent(timeout_s=agent_timeout_s),
         ArbiterAgent(cfg=cfg, timeout_s=agent_timeout_s,
                      store=store, name=name),
-        SurvivorAgent(cfg=cfg, store=store, name=name,
-                      timeout_s=agent_timeout_s),
+        survivor,
         ExecutionAgent(cfg=cfg, timeout_s=agent_timeout_s,
                        store=store, name=name),
+        loss,
     ]
     for agent in agents:
         orch.register(agent)
