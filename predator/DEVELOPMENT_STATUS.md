@@ -124,6 +124,49 @@ Last update: 28 Nov 2026 ~16:30 CET — Stage 1 DONE (data layer, probe verdict,
 - Perps source decided: OKX primary, Bybit WS secondary, Vision spot anchor.
 - Data layer serves typed events + deterministic replay for backtests.
 
+## Stage 2 — LPI engine (Part 3) — IN PROGRESS (28 Nov 2026)
+
+### 2.0 Integration of the Claude delivery — DONE (28 Nov 2026, this stage)
+
+**Delivery:** Zod's agent (Claude) delivered a fresh minimal core (LPI v0,
+online logit, Arbiter v0, Survivor, paper execution, backtest, synthetic
+replay) as `incoming/stage1-claude/` (commit `2d5cfe0`, "unverified merge,
+integration pending"). The directory is kept FROZEN as the unmodified
+delivery snapshot (provenance); the integrated copy lives in `predator/core/`.
+
+**Layout decision (recorded — the shadowing trap):** the delivery is a
+package named `predator/` while v1 has flat modules in `predator/` (incl.
+flat `predator/config.py`) and no `__init__.py` at the v1-tree root. Placing
+it at `predator/predator/` would make `from predator.config import Config`
+resolve to the OLD flat v1 `config.py` from the repo root but to the new
+package from inside `predator/` — same import string, different module
+depending on cwd. **Decision: the integrated core is `predator/core/`
+(package `core`).** The delivery's internal relative imports
+(`from .config import ...`) work unchanged under any package name; v1 flat
+modules are untouched; `run_paper.py` → `predator/run_core_paper.py`
+(imports `predator.*` → `core.*`); tests → `predator/tests/test_claude_core.py`
+(renamed — v1 already owns `test_core.py`).
+
+**Independent re-verification (this stage, clean venv, NOT taken on trust):**
+- `incoming/stage1-claude/tests/`: **7/7 pass, 0.05 s**.
+- `run_paper.py` reproduced EXACTLY (parent's numbers confirmed):
+  train (seed 1, 40k ticks) 5 trades, win 0.20, net **-22.29 $**;
+  test frozen (seed 2) 2614 trades, win 0.756, PF 2.95, net **+9302.87 $**;
+  control (signal=0) 7 trades, win 0.14, net **-32.16 $**.
+  The test +9302 $ is compounding at 3x leverage on a PLANTED edge in
+  synthetic data — plumbing proof only, nothing about real markets.
+  The control (near-zero trades on noise) is the most meaningful result.
+- Secrets grep: clean (only `os.environ.get("TELEGRAM_BOT_TOKEN")`,
+  never hardcoded). No network/subprocess/eval code; stdlib-only imports.
+- **Full suite after integration: 53 passed** (repo root, audit venv,
+  73.79 s) — 46 pre-existing (test_core 15 + test_data_layer 21 +
+  test_engine 10) + 7 ported. From inside `predator/`: TBD (recorded below).
+
+### 2.1–2.5 Continuation (on top of the integrated core) — IN PROGRESS
+- Persistence via the Stage 1 state store (audit F-03), warm-up fix,
+  calibration (audit F-04, raw-only Platt), wiring to the Stage 1 data
+  layer / replay, experimental models with OOS evidence — see below.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
