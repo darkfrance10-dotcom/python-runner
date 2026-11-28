@@ -36,12 +36,13 @@ TOPIC_VETO = "order.veto"                 # SURVIVOR -> all: a decision was bloc
 TOPIC_FILL = "order.fill"                 # EXECUTION -> SURVIVOR / all
 TOPIC_EQUITY = "account.equity"           # EXECUTION -> SURVIVOR / all
 TOPIC_RISK_HALT = "risk.halt"             # SURVIVOR -> all: trading halted / resumed
+TOPIC_RISK_CONTROL = "risk.control"       # operator -> SURVIVOR: {"command": "halt"|"resume", "actor": ..., "reason": ...} (Stage 6: typed manual halt/resume; Telegram /shutdown + /resume arrive here in Stage 12)
 
 KNOWN_TOPICS = frozenset({
     TOPIC_SNAPSHOT, TOPIC_FEED_HEALTH, TOPIC_OPPORTUNITY, TOPIC_EVALUATED,
     TOPIC_FLOW, TOPIC_LIQUIDITY, TOPIC_FORECAST, TOPIC_CONSENSUS, TOPIC_MONITOR,
     TOPIC_REGIME, TOPIC_MACRO, TOPIC_MEMORY, TOPIC_DECISION, TOPIC_APPROVED,
-    TOPIC_VETO, TOPIC_FILL, TOPIC_EQUITY, TOPIC_RISK_HALT,
+    TOPIC_VETO, TOPIC_FILL, TOPIC_EQUITY, TOPIC_RISK_HALT, TOPIC_RISK_CONTROL,
 })
 
 

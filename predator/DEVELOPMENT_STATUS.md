@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~18:30 CET — Stage 5 DONE (full Part 5 taxonomy + evaluation layer, 132/132 green).
+Last update: 28 Nov 2026 ~19:00 CET — Stage 6 DONE (full Part 8 ARBITER + SURVIVOR, 194/194 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -599,6 +599,138 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
 - SURVIVOR veto re-proven end to end after the Stage 5 wiring (planted
   edge + halted SURVIVOR → veto, zero approvals, zero fills).
 
+## Stage 6 — ARBITER + SURVIVOR (Part 8) — DONE (28 Nov 2026)
+
+### 6a. ARBITER — full decision engine — DONE
+- `predator/core/agents/decision.py`: pure `decide_full` — BUY / SELL /
+  WAIT / REJECT from consensus (+ per-horizon trust from the QUANT
+  monitor: `trusted` + per-regime skill) + HUNTER candidate + EVALUATOR
+  evaluation (calibrated p, expected return net of costs) + v0 edge
+  fallback when no evaluation exists + book feasibility (walk-the-book
+  for the intended size) + regime + horizon disagreement + MEMORY base
+  rate + portfolio exposure. Every decision carries action, intended
+  size (or None when deferred to SURVIVOR), ordered auditable reasons,
+  the evaluation + prediction snapshot it was based on (replayable),
+  the feasibility check and `missing_inputs`.
+- WAIT vs REJECT: WAIT = conditions may improve (no consensus,
+  unevaluated candidate, untrusted head, horizons disagree, edge below
+  minimum, book unseen); REJECT = dead (STRESSED, macro, contradicting
+  memory, NEGATIVE net expectancy, unfillable, slippage over limit,
+  already positioned, exposure cap reached). Split from Stage 5: an
+  expected return in [0, 1) bp still WAITs, a negative one REJECTs.
+- No silent defaults: every missing input is named in `reasons` and
+  listed in `missing_inputs`; a missing input required for the path
+  being decided degrades to WAIT. The consensus-only v0 path keeps its
+  Stage 4 contract (BUY on a clearing v0 edge) with unchecked items
+  (book, equity/positions) named, not silently assumed — SURVIVOR
+  still sizes, checks exposure and holds the veto. Full decision
+  matrix: `predator/AUDIT.md` §12.1 (28 committed tests).
+- Two real findings from the Stage 5 regression run (both fixed without
+  touching an existing test): (1) feasibility needs a fill fraction,
+  not a full fill — `Config.min_fill_fraction = 0.5` (a partial fill is
+  a modeled execution outcome; below half the size is unfillable);
+  (2) a same-tick re-decision (evaluation landing after the first
+  decision) must not see the position that first decision opened as
+  "already positioned" — the agent passes only positions opened on
+  earlier ticks.
+- `ArbiterAgent` now subscribes to snapshot / equity / fill / monitor /
+  regime in addition to its Stage 4/5 topics, and emits the full
+  decision (incl. `tp_bps`/`sl_bps`/`intended_size` for SURVIVOR).
+
+### 6b. SURVIVOR — complete independent risk control — DONE
+- `predator/core/survivor.py` extended (pure): `check_order` — the
+  single enforcement entry point (halted? daily/drawdown? sizing with
+  all caps; approved qty never exceeds the ARBITER's intended size);
+  positions tracked from fills; exposure limits (per-symbol 60% /
+  total 150% / correlation-adjusted 100% of equity, `Config`); leverage
+  cap inside the sizing; emergency halts — drawdown, daily loss, feed
+  outage (`note_feed`: down AND stale > 60 s), repeated errors
+  (`note_error`: 5 consecutive, `note_ok` resets), manual halt; the
+  un-halt path is MANUAL RESUME ONLY (`manual_resume`, typed + logged
+  in `halt_history`, re-anchors day-start — peak re-anchored by the
+  agent — audit F-07 closed); `new_day` still clears ONLY daily loss.
+- `SurvivorAgent`: `risk.control` topic (`{"command": "halt"|"resume",
+  "actor": ..., "reason": ...}` — the typed interface Telegram
+  /shutdown + /resume will use in Stage 12); feed-outage halts from
+  RADAR `market.feed_health`; eager halt check on every equity update
+  (a drawdown trips even with no decision pending); `risk.halt`
+  emitted on every halt/resume transition; `record_error`/`record_ok`
+  for the Stage 8 runtime to wire failures in.
+- Veto re-proven on every path (see AUDIT.md §12.6): forged approvals,
+  decision straight at EXECUTION, ARBITER cannot approve, all five
+  halt reasons, correlation-blocked decisions, halt across restart and
+  across a day boundary, approval after manual resume.
+- Persistence v2 (`core_survivor_<name>`): equity, peak, day-start,
+  halt, reason, POSITIONS, error count, correlation matrix + source,
+  halt/resume history — saved on every halt/resume transition, every
+  fill and on `save()`; v1 rows load with defaults for the new fields;
+  corrupt rows start fresh, never crash. Proven: daily-loss halt + ETH
+  position + 2 errors survive a fresh agent and still veto.
+
+### 6c. Sizing + correlation — DONE
+- `predator/core/sizing.py` (pure, unit-tested with known numbers):
+  risk_amount = equity × risk_per_trade; qty = risk_amount / stop_dist,
+  capped by leverage, per-symbol, total and correlation-adjusted
+  exposure; every binding cap named in order. Worked example: equity
+  1000, price 100, SL 25 bps → qty_risk 20.0, leverage cap 30,
+  per-symbol cap 60% → intended 6.0 (notional $600).
+- `predator/core/correlation.py`: `CorrelationMatrix.from_returns`
+  measures Pearson correlations (≥30 overlapping observations per
+  pair, else the default for that pair, listed in `unmeasured_pairs`);
+  until measured data exists every BTC/ETH/SOL pair is assumed at
+  **0.85 — ASSUMED, not measured**, labelled everywhere, chosen at the
+  conservative end of published 2023-2025 ranges; negative
+  correlations never offset risk. No real recorded data exists yet —
+  the default must be replaced by measured values from recorded data
+  (Stage 8/10).
+
+### 6d. Tests — DONE
+- New `predator/tests/test_arbiter_survivor_stage6.py`: 62 tests —
+  decision matrix, sizing math, correlation, pure SURVIVOR, agent
+  persistence (v2 + v1 compat), veto coverage for every approval path,
+  missing-input degradation (agent-level), end-to-end planted edge →
+  BUY → approve → fill and planted edge + halted → veto, zero fills.
+- Full suite: **194 passed from the repo root (101.43 s) AND 194 passed
+  from inside `predator/` (100.39 s)** — `/tmp/pred-stage3-venv`
+  (pytest 9.2.0), 28 Nov 2026. Breakdown: 132 Stage 1–5 + 62 new
+  Stage 6. No regressions, no existing test touched. Also 62/62 with
+  hostile bracketed-IPv6 `no_proxy` set. All results synthetic where
+  market data is involved.
+
+### Stage 6 — what remains / deferred
+- **Fill record carries the requested qty, not the filled qty**
+  (`execution_agent.py`): the `order.fill` payload uses the pending qty
+  while `PaperAccount` may have partially filled (5.0 of 6.0 on the
+  thin tick-70 book). ARBITER/SURVIVOR track a slightly high notional
+  (conservative direction, but inaccurate). Stage 7 owns fill accuracy.
+- **The `order.approved` flag is the trust anchor on the bus**: a
+  forged approval WITH `survivor_approved: True` is indistinguishable
+  from a real one at EXECUTION. The guarantee is structural (only
+  SURVIVOR emits approvals) plus the flag gate — same trust model as
+  Stage 4, not a new hole. A signed-approval scheme is Stage 13 work
+  if the threat model ever needs it.
+- **Correlation default is assumed (0.85)**, not measured — replace
+  with measured correlations from recorded data once the Stage 8
+  runtime produces it.
+- **Error counting is explicit** (`record_error`/`note_error`): the
+  Stage 8 runtime must call it on feed/agent failures; the
+  orchestrator does not yet wire agent error counters into SURVIVOR.
+- **ARBITER's exposure view is advisory** (fills on the bus only);
+  SURVIVOR enforces exposure authoritatively at approval.
+- `run_core_paper.py` / `run_recorded` still run the single-horizon
+  LPI; wiring the agent system (now with the full ARBITER + SURVIVOR)
+  into the paper runtime is Stage 8 work.
+
+### Stage 7 prerequisites (now satisfied)
+- ARBITER emits a complete, replayable decision with an intended size
+  and a feasibility verdict; SURVIVOR approves with a finalized qty
+  and named caps — Stage 7 (execution) receives exactly what it needs
+  and can model partial fills against the intended size.
+- The feasibility rule (≥50% fill at ≤15 bps slippage) is the contract
+  Stage 7's fill simulation must respect, not re-decide.
+- The fill-qty record gap (§12.7) is Stage 7's first fix: the fill
+  payload must carry the actually filled qty.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -606,7 +738,7 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
 3. **Prediction engine (Part 7)** — DONE (28 Nov 2026, see above — multi-horizon LPI, calibration monitoring, HMM regime, forced-flow replaced by a learned prior, perps features rejected on OOS evidence).
 4. **Agents (Part 4)** — DONE (28 Nov 2026, see above — 11 quant-module agents, typed message bus, orchestrator with per-agent timeouts, SURVIVOR absolute veto with persisted risk state (F-02 closed), MACRO NoOp/file providers, MEMORY SQLite recall).
 5. **Opportunity discovery + evaluation (Part 5)** — DONE (28 Nov 2026, see above — 14 detection types + EVALUATOR agent + calibrated evaluation; LIQUIDITY true cancel tracking closed as a limitation, proxy only).
-6. **ARBITER + SURVIVOR (Part 8)** — BUY/SELL/WAIT/REJECT; SURVIVOR veto absolute, never bypassed.
+6. **ARBITER + SURVIVOR (Part 8)** — DONE (28 Nov 2026, see above — full decision engine BUY/SELL/WAIT/REJECT with replayable decisions, complete SURVIVOR enforcement incl. sizing, correlation, leverage, emergency halt + manual-resume-only un-halt, persisted risk state v2).
 7. **Execution engine (Part 9)** — realistic paper fills: queue, partial fills, slippage, impact, latency, funding.
 8. **Paper trading (Part 10)** — PAPER only, ledger, equity/drawdown; state persisted across 6 h relays.
 9. **Learning from losses (Part 11)** — error analysis, model monitoring, no auto size-up after losses.

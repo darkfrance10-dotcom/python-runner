@@ -14,10 +14,39 @@ class Config:
     daily_loss_limit: float = 0.03
     max_drawdown: float = 0.10
     min_edge_bps: float = 1.0
+    # Stage 6 (Part 8) — SURVIVOR exposure / emergency limits. All are
+    # fractions of equity unless stated; defaults are conservative and
+    # documented in AUDIT.md §12. A single symbol may hold at most 60%
+    # of equity in notional; total notional at most 150% (leverage cap
+    # 3x still binds per trade); correlation-adjusted notional at most
+    # 100% (a BTC+ETH book must not behave like 2x BTC).
+    max_symbol_exposure: float = 0.60
+    max_total_exposure: float = 1.50
+    max_correlated_exposure: float = 1.00
+    max_slippage_bps: float = 15.0   # ARBITER feasibility: max one-way
+    # walk-the-book slippage for the intended size.
+    min_fill_fraction: float = 0.5    # ARBITER feasibility: the book must
+    # absorb at least this fraction of the intended size (a partial fill
+    # of the rest is a modeled execution outcome, Stage 7); below it the
+    # size is unfillable and the decision is REJECT.
+    max_disagreement: float = 0.35   # ARBITER: max p_up spread across
+    # horizons before the decision waits (models disagree too much).
+    error_halt_threshold: int = 5    # consecutive errors -> emergency halt
+    feed_stale_halt_s: float = 60.0  # feed staleness beyond this -> halt
 
     def __post_init__(self):
         if self.trading_mode != "PAPER" or self.live_trading_enabled:
             raise RuntimeError("Live trading is not implemented. PAPER only.")
+        for name in ("max_symbol_exposure", "max_total_exposure",
+                     "max_correlated_exposure"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"Config.{name} must be > 0")
+        if self.max_slippage_bps <= 0 or self.max_disagreement <= 0:
+            raise ValueError("Config.max_slippage_bps / max_disagreement must be > 0")
+        if not 0.0 < self.min_fill_fraction <= 1.0:
+            raise ValueError("Config.min_fill_fraction must be in (0, 1]")
+        if self.error_halt_threshold < 1 or self.feed_stale_halt_s <= 0:
+            raise ValueError("Config.error_halt_threshold / feed_stale_halt_s invalid")
 
 def telegram_token():
     return os.environ.get("TELEGRAM_BOT_TOKEN")  # never hardcoded

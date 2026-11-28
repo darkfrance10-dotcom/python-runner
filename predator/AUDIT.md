@@ -1040,3 +1040,218 @@ agent-conformance test now expects 12 agents (EVALUATOR joined).
 from inside ``predator/`` (99.83 s)** — ``/tmp/pred-stage3-venv``
 (pytest 9.2.0), 28 Nov 2026. Breakdown: 105 Stage 1–4 + 27 new
 Stage 5. No regressions.
+
+## 12. Stage 6 — ARBITER + SURVIVOR, full Part 8 (28 Nov 2026)
+
+All numbers below are SYNTHETIC (no real recorded data exists yet —
+the first recording run is Stage 8; every keep must be re-confirmed
+on real data in Stage 10). New pure modules: ``core/correlation.py``
+(correlation matrix + correlated exposure), ``core/sizing.py``
+(position sizing), ``core/agents/decision.py`` (the full decision
+function); ``core/survivor.py`` extended (positions, exposure,
+emergency halts, manual resume); ``core/agents/arbiter_agent.py`` and
+``core/agents/survivor_agent.py`` rewired around them. No existing
+test was weakened; two Stage 6 gates were corrected by the Stage 5
+regression run itself (see §12.5).
+
+### 12.1 ARBITER — the full decision function
+
+``decide_full`` (``core/agents/decision.py``) returns a typed decision
+(action + symbol + intended size + ordered reasons + the evaluation +
+the prediction snapshot + feasibility + exposure + ``missing_inputs``)
+from, in gate order: consensus presence -> hard blockers (STRESSED
+regime, high-impact macro) -> regime UNKNOWN -> consensus not tradeable
+-> candidate without evaluation -> no liquidity -> net edge (the
+EVALUATOR expected return when present, else the v0 edge formula) ->
+horizon disagreement / monitor trust / per-regime skill -> memory
+contradiction -> exposure + intended size -> book feasibility ->
+hunter agreement (informational). The v0 path is preserved for
+consensus-only decisions (no candidate): BUY when the v0 edge clears,
+with the unchecked items named in the reasons.
+
+WAIT vs REJECT (load-bearing for the Stage 8 ledger): WAIT = conditions
+may improve (no consensus, unevaluated candidate, untrusted head,
+horizons disagree, edge below the minimum, book not yet seen); REJECT =
+the opportunity is dead (STRESSED, macro, contradicting memory,
+NEGATIVE net expectancy, unfillable, slippage over the limit, already
+positioned, exposure cap reached). One deliberate split from Stage 5:
+an evaluation expected return in [0, 1) bp still WAITs (may
+re-qualify), but a NEGATIVE expected return REJECTs — Stage 5's gate
+downgraded both to WAIT; the distinction is the task's decision matrix.
+
+Decision matrix (pure ``decide_full``; every row is a committed test
+in ``test_arbiter_survivor_stage6.py``):
+
+| inputs | action |
+|---|---|
+| strong edge (p 0.9, exp +23.5 bps) + liquid book + trusted head | BUY, intended 6.0 |
+| same, direction DOWN (p_up 0.1, DOWN hint) | SELL, intended 6.0 |
+| evaluation expected return < 0 | REJECT (negative net expectancy) |
+| 0 <= expected return < 1 bp | WAIT |
+| no consensus at all | WAIT ("no consensus") |
+| consensus not tradeable | WAIT |
+| candidate with no evaluation | WAIT |
+| evaluation p_direction < 0.55 / not evaluable / hint disagrees | WAIT |
+| book fills < 50% of intended size | REJECT (unfillable) |
+| book fills >= 50% but slippage > 15 bps | REJECT (slippage) |
+| book fills 83% at 0.67 bps | BUY (partial fill is modeled) |
+| regime STRESSED | REJECT |
+| regime UNKNOWN | WAIT |
+| horizon p_up spread >= 0.35 | WAIT |
+| chosen head not trusted by monitor | WAIT |
+| chosen head skill negative in current regime (n >= 20) | WAIT |
+| high-impact macro event | REJECT |
+| memory base rate strongly contradicts (>= 10 neighbours) | REJECT |
+| already positioned in the symbol | REJECT |
+| correlated book leaves partial budget | BUY, size reduced (6.6) |
+| no liquidity state | WAIT |
+| candidate with no book | WAIT |
+| no book, no candidate (v0 path) | BUY, "feasibility unchecked" named |
+| no evaluation, no candidate (v0 path) | BUY, v0 edge 24.5 bps |
+| no equity / no position state | BUY, size/exposure deferred to SURVIVOR (named) |
+
+NO SILENT DEFAULTS. Every missing input is named in ``reasons`` and
+listed in ``missing_inputs``; a missing input REQUIRED for the path
+being decided degrades to WAIT. Inputs not required for the path taken
+(equity/positions/book on the consensus-only v0 path) are recorded as
+"unchecked / deferred to SURVIVOR" — SURVIVOR still sizes, still
+checks exposure, and still holds the absolute veto. The distinction is
+documented in ``decision.py`` and is the deliberate reconciliation of
+the Part 8 "no silent defaults" rule with the Stage 4 contract (which
+the full suite still enforces).
+
+### 12.2 Sizing formula (``core/sizing.py``, pure)
+
+    risk_amount   = equity x risk_per_trade
+    qty_risk      = risk_amount / stop_dist   (stop_dist in price units)
+    qty_leverage  = equity x max_leverage / price
+    qty           = min(qty_risk, qty_leverage)
+    qty           = min(qty, symbol_budget / price)
+    qty           = min(qty, total_budget / price)
+    qty           = min(qty, corr_budget / price)
+
+with symbol_budget = max_symbol_exposure x equity (0 if already
+positioned — one position per symbol), total_budget =
+max_total_exposure x equity - total existing notional, corr_budget =
+max_correlated_exposure x equity - sum of max(0, rho) x existing
+notional. Every binding cap is named in ``caps_applied`` in order.
+Worked example (committed tests): equity 1000, price 100, SL 25 bps
+(stop $0.25), risk 0.5% -> risk $5 -> qty_risk 20.0; leverage cap 30;
+per-symbol cap 60% -> intended 6.0 (notional $600). Each cap binds in
+isolation in its own test (leverage 200 -> 30; total 1400/1500 -> 1.0;
+correlation ETH 400 @ 0.85 -> 6.6; ETH 1200 @ 0.85 -> blocked).
+
+### 12.3 SURVIVOR — full enforcement set
+
+``Survivor.check_order`` (``core/survivor.py``) is the single entry
+point: halted? -> veto; daily-loss / max-drawdown check -> veto;
+sizing with all caps (risk, leverage, per-symbol, total, correlation)
+-> veto when blocked, else approve with qty <= the ARBITER's intended
+size (the arbiter's size is a ceiling; SURVIVOR finalizes). Emergency
+halt triggers, all latching: max drawdown, daily loss, feed outage
+(``note_feed``: data_ok False AND staleness > 60 s), repeated errors
+(``note_error``: 5 consecutive, ``note_ok`` resets), manual halt
+(``halt`` / ``risk.control``). Un-halt path (audit F-07): MANUAL
+RESUME ONLY (``manual_resume``) — never automatic — a typed, logged
+event in ``halt_history`` that re-anchors the day-start (and, in the
+agent, the peak) to the current equity; ``new_day`` still clears ONLY
+a daily-loss halt. A drawdown halt survives a day boundary AND a
+restart; a resume when not halted returns None (no phantom event).
+
+Persistence is now v2 (``core_survivor_<name>``): equity, peak,
+day-start, halted, reason, POSITIONS, error count, correlation matrix
++ source, halt/resume history (last 10). Saved on every halt/resume
+transition, every fill, and on ``save()``. A v1 row loads with the base
+fields and defaults for the new ones (proven by test); a corrupt row
+starts fresh with a warning, never a crash. Proven: a daily-loss halt
++ an ETH position + 2 errors survive a fresh agent on the same store,
+and the reloaded agent still vetoes.
+
+### 12.4 Correlation — measured when possible, assumed otherwise
+
+``core/correlation.py``: ``CorrelationMatrix.from_returns`` measures
+Pearson correlations on aligned return series (a pair counts as
+measured only with >= 30 overlapping observations; anything short
+falls back to the default for that pair and is listed in
+``unmeasured_pairs``). Until measured data exists, every distinct
+BTC/ETH/SOL pair is assumed at **0.85 — ASSUMED, not measured**,
+labelled as such everywhere (``measured=False``,
+``source="assumed default ..."``), chosen at the conservative (high)
+end of published 2023-2025 BTC/ETH correlation ranges (typically
+0.8-0.9) so the cap binds early rather than late. No real recorded
+data exists yet, so the default is the honest state of the system;
+it must be replaced by measured values from recorded data (Stage 8/10).
+Charged exposure = new notional + sum of max(0, rho) x existing
+notional; NEGATIVE correlations are ignored (treated as 0) — a
+correlation that inverts in stress must never offset risk. Verified:
+perfectly correlated synthetic series measure rho > 0.99; a
+2-observation series falls back to the 0.85 default.
+
+### 12.5 Two real findings from the Stage 5 regression run
+
+Both were caught by the existing Stage 5 end-to-end tests (which
+failed 2/45 on the first Stage 6 run, then passed unmodified):
+
+1. **Feasibility needs a fill fraction, not full fill.** The synthetic
+   tick-70 book holds 5.0 ask depth vs the risk-sized intended 6.0;
+   a full-fill rule REJECTed a trade the execution model would
+   partially fill (5/6 = 83%). Rule adopted (``Config.min_fill_fraction
+   = 0.5``): the book must absorb at least half the intended size at
+   acceptable slippage; below that the size is unfillable -> REJECT.
+   Partial fills are a modeled execution outcome (Stage 7).
+2. **Same-tick re-decision vs its own position.** An evaluation landing
+   after the first decision re-runs the decision for the same tick;
+   the position that first decision opened must not block the
+   re-decision as "already positioned". The agent now passes only
+   positions opened on EARLIER ticks to the decision function (the
+   pure function still REJECTs on any position in its input map).
+
+### 12.6 Veto coverage (every approval path)
+
+| path | proof |
+|---|---|
+| decision straight at EXECUTION | no fill (EXECUTION not subscribed to ``decision``) |
+| forged ``order.approved`` without the flag | ignored, ``rejected_forgeries`` counted |
+| ARBITER emitting an approval | impossible by construction (``order.approved`` not in its topics) |
+| halted SURVIVOR (drawdown, daily loss, feed outage, repeated errors, manual halt — all five) | veto, zero approvals, zero fills |
+| correlation-blocked decision | veto, zero approvals, zero fills |
+| exposure-capped decision | approved at the capped qty only |
+| approval after manual resume (typed ``risk.control``) | valid, flag True, fills |
+| halt surviving a restart | reloaded agent still vetoes |
+| halt surviving a day boundary (drawdown) | still halted next day |
+
+### 12.7 Known limitations (not silently dropped)
+
+- **Fill record carries the requested qty, not the filled qty**
+  (``execution_agent.py``: the ``order.fill`` payload uses the pending
+  qty while ``PaperAccount`` may have partially filled — e.g. 5.0 of
+  6.0 on the thin tick-70 book). ARBITER and SURVIVOR therefore track
+  a position notional slightly above the real one (conservative
+  direction, but inaccurate). Stage 7 owns fill accuracy.
+- **The ``order.approved`` flag is the trust anchor on the bus**: a
+  forged approval WITH ``survivor_approved: True`` is
+  indistinguishable from a real one at EXECUTION. The guarantee is
+  structural (only SURVIVOR emits approvals; the topic is not in any
+  other agent's topics) plus the flag gate — the same trust model as
+  Stage 4, extended here to the new paths, not a new hole.
+- **Correlation default is assumed (0.85)**, not measured — see §12.4.
+- **Error counting is explicit** (``record_error`` / ``note_error``):
+  the Stage 8 runtime must call it on feed/agent failures; the
+  orchestrator does not yet wire agent error counters into SURVIVOR.
+  Stage 8 work.
+- **ARBITER's exposure view is advisory**: it sees positions only
+  from fills on the bus; SURVIVOR enforces exposure authoritatively
+  at approval. A position opened outside the bus (none exists in
+  this system) would be invisible to ARBITER.
+
+### 12.8 Stage 6 test evidence
+
+New ``predator/tests/test_arbiter_survivor_stage6.py`` (62 tests:
+decision matrix 28, sizing 8, correlation 4, pure SURVIVOR 10,
+agent persistence 2, veto coverage 6, missing-input degradation 2,
+end-to-end 2). **Full suite: 194 passed from the repo root (101.43 s)
+AND 194 passed from inside ``predator/`` (100.39 s)** —
+``/tmp/pred-stage3-venv`` (pytest 9.2.0), 28 Nov 2026. Breakdown: 132
+Stage 1–5 + 62 new Stage 6. No regressions, no existing test touched.
+Also 62/62 with hostile bracketed-IPv6 ``no_proxy`` set. All results
+synthetic where market data is involved.

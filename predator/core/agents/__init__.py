@@ -34,10 +34,17 @@ Agent inventory (12):
 Framework: ``messages.py`` (AgentMessage + topic vocabulary),
 ``bus.py`` (bounded pub/sub with counted drops), ``base.py`` (Agent),
 ``orchestrator.py`` (concurrent delivery, per-agent timeouts, pump).
+
+Stage 6 (Part 8) pure modules wrapped by ARBITER / SURVIVOR:
+``decision.py`` (the full BUY/SELL/WAIT/REJECT function),
+``../sizing.py`` + ``../correlation.py`` (position sizing and
+correlation-adjusted exposure — pure core modules, so ``core/survivor.py``
+can use them without an agents->core import cycle).
 """
 from .arbiter_agent import ArbiterAgent
 from .base import Agent
 from .bus import MessageBus
+from .decision import decide_full
 from .detectors import DETECTION_TYPES, DETECTOR_SPECS, DetectorEngine
 from .evaluation import Evaluator, OutcomeStore, execution_cost_bps, reliability
 from .evaluator import EvaluatorAgent
@@ -48,7 +55,8 @@ from .liquidity import LiquidityAgent
 from .macro import (FileMacroProvider, MacroAgent, MacroProvider,
                     NoOpMacroProvider)
 from .memory import MemoryAgent, MemoryStore
-from .messages import TOPIC_APPROVED, TOPIC_VETO, AgentMessage, new_message
+from .messages import (TOPIC_APPROVED, TOPIC_RISK_CONTROL, TOPIC_VETO,
+                       AgentMessage, new_message)
 from .orchestrator import Orchestrator
 from .predictor import PredictorAgent
 from .quant import QuantAgent
@@ -57,7 +65,7 @@ from .survivor_agent import SurvivorAgent, survivor_state_name
 from .system import build_system
 
 __all__ = ["Agent", "MessageBus", "Orchestrator", "AgentMessage",
-           "new_message", "TOPIC_APPROVED", "TOPIC_VETO",
+           "new_message", "TOPIC_APPROVED", "TOPIC_VETO", "TOPIC_RISK_CONTROL",
            "RadarAgent", "HunterAgent", "EvaluatorAgent", "Evaluator",
            "OutcomeStore", "DetectorEngine", "DETECTION_TYPES",
            "DETECTOR_SPECS", "execution_cost_bps", "reliability",
@@ -66,4 +74,4 @@ __all__ = ["Agent", "MessageBus", "Orchestrator", "AgentMessage",
            "FileMacroProvider", "MacroProvider",
            "MemoryAgent", "MemoryStore", "PredictorAgent",
            "ExecutionAgent", "ArbiterAgent", "SurvivorAgent",
-           "survivor_state_name", "build_system"]
+           "survivor_state_name", "build_system", "decide_full"]
