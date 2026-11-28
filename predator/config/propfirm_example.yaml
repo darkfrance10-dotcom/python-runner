@@ -1,0 +1,72 @@
+# Prop-firm rules template — PROJECT PREDATOR, Stage 11 (Part 13).
+#
+# *** EXAMPLE VALUES ONLY — NOT ANY REAL FIRM'S RULES ***
+# These numbers are a hypothetical challenge used to exercise the
+# adapter and to validate it against the Stage 10 backtest. They do
+# NOT describe any real prop firm. Firms change their rules, and many
+# forbid automated / copy trading outright: BEFORE using any rule set
+# in production, the operator MUST check the firm's current official
+# documentation and record the source below (``source`` /
+# ``source_date``). If you copy a firm's published rules here, set
+# ``source`` to the official page URL and ``source_date`` to the date
+# you read it, and mark the values "as published on <date>, verify
+# before use".
+#
+# Every rule has an ``enabled`` switch: set it to false to turn that
+# rule off (a disabled rule is inert — it neither blocks nor reports).
+# Unknown keys are REJECTED by the loader (a typo must never silently
+# drop a rule).
+#
+# Time rules use EVENT time in UTC (``ts`` is epoch seconds). The
+# weekend window and the news window are evaluated on the event-time
+# ts of the order, never on wall-clock time.
+
+# Provenance of THESE values: example template, no external source.
+source: ""
+source_date: ""
+
+enabled: true
+
+daily_drawdown:
+  enabled: true
+  limit: 0.05        # 5% — max fall in one event-time day
+  trailing: true     # true = vs the intraday peak; false = vs day-start equity
+
+overall_drawdown:
+  enabled: true
+  limit: 0.10        # 10% — max fall overall
+  trailing: true     # true = vs the all-time peak equity; false = vs initial capital
+
+profit_target:
+  enabled: true
+  target: 0.08       # 8% — challenge pass threshold on initial capital
+
+max_leverage:
+  enabled: true
+  max: 3.0           # new order notional / equity may not exceed 3x
+
+position_limits:
+  enabled: true
+  max_symbol_notional: 1.00   # one symbol: at most 100% of equity in notional
+  max_total_notional: 1.50     # whole book: at most 150% of equity in notional
+  max_open_positions: 3        # at most 3 open positions at once
+
+min_trading_days:
+  enabled: true
+  min_days: 5        # at least 5 distinct event-time days with a trade
+
+news:
+  enabled: true
+  window_s: 1800     # 30 minutes either side of a high-impact event
+  impacts:
+    - high           # which impact levels block new positions
+
+weekend:
+  enabled: true
+  friday_close_hour: 21   # no new positions from Friday 21:00 UTC
+  monday_open_hour: 1     # ... until Monday 01:00 UTC
+  flat_before_weekend: false  # true = report open positions to close before the cutoff (the adapter never closes them itself)
+
+consistency:
+  enabled: true
+  max_day_share: 0.30   # no single day may contribute more than 30% of total profit

@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~23:30 CET — Stage 10 DONE (advanced backtesting, 287/287 green).
+Last update: 28 Nov 2026 ~23:55 CET — Stage 11 DONE (prop-firm adapter, 312/312 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -1224,6 +1224,124 @@ run_backtest_stage10.py` from `predator/`, ~40 s).
 - The first live runtime run(s) remain the blocking operational step
   for all real-data re-confirmation.
 
+## Stage 11 — Prop-firm adapter (Part 13) — DONE (28 Nov 2026)
+
+All numbers below are SYNTHETIC (same walk-forward as Stage 10,
+n=12000, seeds 1/2) — no real recorded data exists yet. Full
+evidence: `predator/AUDIT.md` §17; machine-readable report
+`predator/stage11_report.json` (regenerable in ~2 s: `python
+run_backtest_stage11.py` from `predator/`).
+
+### 11a. Configurable risk-rules adapter — DONE
+- New pure module `predator/core/propfirm.py` (stdlib only):
+  `PropFirmRules` + `PropFirmAdapter` + `validate_challenge` +
+  config loading (nested dicts, env vars `PROPFIRM_*`, JSON, and a
+  stdlib-only YAML-subset parser — PyYAML is not in
+  `requirements.txt` or the test venv, so the adapter must not
+  depend on it). Wiring decision (recorded in the module docstring
+  + AUDIT.md §17.1): the adapter sits AFTER SURVIVOR — ARBITER
+  decides, SURVIVOR approves, then the adapter gates; an order is
+  approved only when BOTH approve. SURVIVOR's veto is absolute and
+  passed through verbatim; the adapter never sizes, places, or
+  closes an order.
+- 9 rules, each independently enableable: daily drawdown (static /
+  trailing), overall drawdown (static / trailing), profit target,
+  max leverage, position limits (per-symbol + total + max open),
+  minimum trading days, news (MACRO provider events; NoOp provider
+  => rule inert, reports "no calendar data", challenge marks news
+  UNEVALUATED — never invents events, never blocks on absent data),
+  weekend (Fri 21:00 → Mon 01:00 UTC event time; flat-before-
+  weekend only REPORTS open positions), consistency (max single-day
+  share of total profit, only when total > 0). Trailing math exact
+  and tested (peak / day-peak / day-start references, fractions of
+  the reference equity). Drawdown breaches latch until manual reset
+  (SURVIVOR's manual-resume discipline).
+- Config template `predator/config/propfirm_example.yaml` — clearly
+  labeled EXAMPLE values, not any firm's rules. **No real firm's
+  rules were researched, hardcoded, or claimed** (see AUDIT.md
+  §17.2): no firm is named as permitting automated trading; the
+  operator must check the firm's current official documentation
+  first. `source` / `source_date` provenance fields exist for a
+  future operator who loads published rules ("as published on
+  <date>, verify before use").
+
+### 11b. SafeUpdater cumulative-offset bound — DONE
+- `core/loss_analysis.py`: cumulative offset clamped to ±0.5
+  log-odds (`MAX_CUMULATIVE_OFFSET`), partial application up to the
+  cap logged as `capped`; optional per-outcome `decay` (default 0.0)
+  as an additional bound; persisted pre-Stage-11 offsets clamped on
+  load. Proven: 5000 same-direction outcomes (the Stage 10 failure
+  mode, which walked to −4.7491) now end at exactly −0.5 (mirror
+  sequence +0.5); decay 0.1 converges to the −0.1 fixed point.
+  Per-step cap (0.01) and drift guard (0.05) unchanged.
+
+### 11c. Validation against the backtesting framework — DONE
+- Runner `predator/run_backtest_stage11.py` re-runs the Stage 10
+  walk-forward and replays it through `validate_challenge`
+  (filtered-equity replay; one documented residual: the unfiltered
+  curve's unrealized mark of a blocked trade, ~$3.06 here).
+- EXAMPLE template: verdict PENDING — binding rule per-symbol
+  notional cap 100% (first block ts=4009, $1999.85 vs $998.81);
+  272 → 0 admitted; net +$379.97 → $0.00; foregone +$379.97. The
+  backtest sizes via SURVIVOR's Stage 2 `size()` (leverage cap
+  only), so its ~2x-equity notionals trip the example cap on every
+  trade — a real finding about sizing compatibility, not a bug.
+- Sizing-compatible variant (limits/leverage at 3x, other rules
+  unchanged): verdict FAILED — binding rule trailing daily
+  drawdown breach at ts=10006 (5.06% > 5%), latching and blocking
+  the losing tail; 272 → 252 admitted; net +$379.97 → +$406.29;
+  foregone −$26.32 (negative: the rules saved $26.32); win 0.6507 →
+  0.6627, PF 1.5312 → 1.6407, MDD 7.03% → 5.25%; target reached.
+  Remaining failures are properties of the synthetic run (one
+  event-time day: min days 1 < 5, consistency 100% on day 0) — a
+  multi-day run is needed before those rules can be measured
+  non-trivially.
+
+### 11d. Tests — DONE
+- New `predator/tests/test_propfirm_stage11.py`: 25 tests (every
+  rule, SURVIVOR supremacy, SafeUpdater bound + decay + legacy
+  clamp, config loading incl. unknown-key rejection, backtest
+  validation incl. the committed report's structure).
+- Full suite: **312 passed from the repo root (148.56 s) AND 312
+  passed from inside `predator/` (149.58 s)** — `/tmp/pred-stage9-venv`
+  (Python 3.12.3, pytest 9.2.0), 28 Nov 2026. Breakdown: 287 Stage
+  1–10 + 25 new Stage 11. No regressions, no existing test touched.
+
+### Stage 11 — what remains / deferred
+- **Multi-day validation**: the synthetic run spans one event-time
+  day, so min-trading-days and consistency cannot be measured
+  non-trivially yet (both fail by construction on 1-day data). A
+  multi-day backtest or real recordings are needed — Stage 12/13
+  validation item, not claimed here.
+- **No real firm's rules loaded**: the template is EXAMPLE-only by
+  design. Loading a real firm's published rules is operator work
+  (check current official docs, set `source`/`source_date`).
+- **Adapter not wired into the paper runtime**: `run_paper_v2.py`
+  does not yet call the adapter — wiring it into the live decision
+  path (after SURVIVOR, before EXECUTION) is Stage 12/13 work; the
+  adapter is a library + validation now, not yet in the loop.
+- **OOD reference swap-in in the LOSS agent** (Stage 10 item,
+  unchanged): wiring exists and is tested; the runtime swap waits
+  for real entries in volume.
+- **Correlation default still assumed 0.85, impact kappa (10 bps)
+  uncalibrated, queue position an approximation** — all need real
+  fills / real data (unchanged from Stage 8).
+- **MEMORY linear-scan index past ~100k rows** (Stage 4/8 item,
+  unchanged).
+- **Trust-gate re-tune / real-data run still open** (operator
+  decision, unchanged from Stage 10): no live run has ever been
+  made; `state/predator/raw/` does not exist.
+
+### Stage 12 prerequisites (now satisfied)
+- The prop-firm adapter exists as a tested library with config
+  loading, SURVIVOR-supremacy proofs, and backtest validation —
+  Stage 12 (Telegram) can expose its challenge status (verdict,
+  binding rule, breaches, target, trading days) as read-only
+  commands, and Stage 13 can wire it into the paper runtime after
+  SURVIVOR. The SafeUpdater bound is closed, so the shadow-head
+  auto-application question can be revisited on real data without
+  the unbounded-walk failure mode.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -1236,7 +1354,7 @@ run_backtest_stage10.py` from `predator/`, ~40 s).
 8. **Paper trading (Part 10)** — DONE (28 Nov 2026, see below — integrated v2 paper runtime `run_paper_v2.py`, 3 modes, relay-proof persistence, GTC expiry, funding + data_ok + error-count wiring, live recorder started; 240/240 green).
 9. **Learning from losses (Part 11)** — DONE (28 Nov 2026, see above — loss-analysis framework + monitoring aggregates + safe-update guardrails + daily loss report, 13th agent, relay-proof; 263/263 green).
 10. **Backtesting (Part 12)** — DONE (28 Nov 2026, see below — full framework: walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards, regime split, shadow head, trust-gate re-tune procedure; re-tests Hawkes/CUSUM/PerpsPrior/perps/collinear learner; 287/287 green).
-11. **Prop-firm adapter (Part 13)** — configurable risk rules.
+11. **Prop-firm adapter (Part 13)** — DONE (28 Nov 2026, see above — configurable risk-rules adapter after SURVIVOR, SafeUpdater cumulative-offset bound ±0.5, backtest validation vs the Stage 10 framework; example template only, no real firm's rules claimed; 312/312 green).
 12. **Telegram (Part 14)** — full command list, real data, audit logs, rate limiting, confirmations.
 13. **Hardening + docs (Parts 15, 18)** — tests green, install instructions, launch command, architecture docs.
 

@@ -1,0 +1,2110 @@
+{
+  "provenance": "synthetic",
+  "config": {
+    "n_ticks": 12000,
+    "train_seed": 1,
+    "initial_capital": 1000.0,
+    "rules_source": "config/propfirm_example.yaml (EXAMPLE values, not any real firm's rules)"
+  },
+  "walk_forward_folds": [
+    {
+      "fold": 0,
+      "test": [
+        4000,
+        6000
+      ],
+      "n_trades": 128,
+      "net_pnl": 177.1875,
+      "win_rate": 0.6562,
+      "max_drawdown": 0.0469
+    },
+    {
+      "fold": 1,
+      "test": [
+        6000,
+        8000
+      ],
+      "n_trades": 118,
+      "net_pnl": 268.6035,
+      "win_rate": 0.7034,
+      "max_drawdown": 0.0508
+    },
+    {
+      "fold": 2,
+      "test": [
+        8000,
+        10000
+      ],
+      "n_trades": 5,
+      "net_pnl": -31.6056,
+      "win_rate": 0.0,
+      "max_drawdown": 0.0341
+    },
+    {
+      "fold": 3,
+      "test": [
+        10000,
+        12000
+      ],
+      "n_trades": 21,
+      "net_pnl": -34.2147,
+      "win_rate": 0.4762,
+      "max_drawdown": 0.0509
+    }
+  ],
+  "validation": {
+    "data_provenance": "synthetic",
+    "rules": {
+      "enabled": true,
+      "daily_drawdown": {
+        "enabled": true,
+        "limit": 0.05,
+        "trailing": true
+      },
+      "overall_drawdown": {
+        "enabled": true,
+        "limit": 0.1,
+        "trailing": true
+      },
+      "profit_target": {
+        "enabled": true,
+        "target": 0.08
+      },
+      "max_leverage": {
+        "enabled": true,
+        "max": 3.0
+      },
+      "position_limits": {
+        "enabled": true,
+        "max_symbol_notional": 1.0,
+        "max_total_notional": 1.5,
+        "max_open_positions": 3
+      },
+      "min_trading_days": {
+        "enabled": true,
+        "min_days": 5
+      },
+      "news": {
+        "enabled": true,
+        "window_s": 1800.0,
+        "impacts": [
+          "high"
+        ]
+      },
+      "weekend": {
+        "enabled": true,
+        "friday_close_hour": 21,
+        "monday_open_hour": 1,
+        "flat_before_weekend": false
+      },
+      "consistency": {
+        "enabled": true,
+        "max_day_share": 0.3
+      },
+      "source": "",
+      "source_date": ""
+    },
+    "challenge": {
+      "verdict": "pending",
+      "binding_rule": "profit target not reached",
+      "failures": [
+        "profit target not reached",
+        "min trading days not met (0 < 5)"
+      ],
+      "breaches": [],
+      "profit_target_reached": false,
+      "profit_target_reached_ts": null,
+      "equity": 1003.0629,
+      "peak_equity": 1010.1744,
+      "trading_days": 0,
+      "min_trading_days": 5,
+      "min_days_met": false,
+      "consistency": {
+        "applicable": false,
+        "total_profit": 0,
+        "max_day_share": null,
+        "violated": false,
+        "reason": "total profit is not positive"
+      },
+      "news_evaluation": "unevaluated (no calendar data)",
+      "n_checked": 272,
+      "n_blocked": 272,
+      "open_positions": {},
+      "flat_before_weekend": []
+    },
+    "binding_rule": "per-symbol notional cap 100% exceeded (1999.85 vs budget 998.81)",
+    "first_binding_ts": 4009.0,
+    "n_trades_unfiltered": 272,
+    "n_trades_admitted": 0,
+    "n_trades_blocked": 272,
+    "blocked_trades": [
+      {
+        "open_ts": 4009,
+        "symbol": null,
+        "pnl": 0.8004890845763366,
+        "block_reason": "per-symbol notional cap 100% exceeded (1999.85 vs budget 998.81)"
+      },
+      {
+        "open_ts": 4040,
+        "symbol": null,
+        "pnl": 5.999316362036716,
+        "block_reason": "per-symbol notional cap 100% exceeded (2001.06 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4050,
+        "symbol": null,
+        "pnl": 3.96878419654091,
+        "block_reason": "per-symbol notional cap 100% exceeded (1294.27 vs budget 999.13)"
+      },
+      {
+        "open_ts": 4057,
+        "symbol": null,
+        "pnl": 5.3083744595713895,
+        "block_reason": "per-symbol notional cap 100% exceeded (1769.32 vs budget 998.80)"
+      },
+      {
+        "open_ts": 4065,
+        "symbol": null,
+        "pnl": 5.849474122001685,
+        "block_reason": "per-symbol notional cap 100% exceeded (2030.56 vs budget 998.66)"
+      },
+      {
+        "open_ts": 4079,
+        "symbol": null,
+        "pnl": -7.563871007401417,
+        "block_reason": "per-symbol notional cap 100% exceeded (1952.83 vs budget 998.72)"
+      },
+      {
+        "open_ts": 4095,
+        "symbol": null,
+        "pnl": 5.645742609944026,
+        "block_reason": "per-symbol notional cap 100% exceeded (2029.60 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4108,
+        "symbol": null,
+        "pnl": 6.054027992242874,
+        "block_reason": "per-symbol notional cap 100% exceeded (2041.99 vs budget 998.74)"
+      },
+      {
+        "open_ts": 4129,
+        "symbol": null,
+        "pnl": 5.446901222704147,
+        "block_reason": "per-symbol notional cap 100% exceeded (1544.68 vs budget 998.93)"
+      },
+      {
+        "open_ts": 4144,
+        "symbol": null,
+        "pnl": -7.66348328012152,
+        "block_reason": "per-symbol notional cap 100% exceeded (2063.96 vs budget 998.71)"
+      },
+      {
+        "open_ts": 4175,
+        "symbol": null,
+        "pnl": 6.397575860932361,
+        "block_reason": "per-symbol notional cap 100% exceeded (2047.60 vs budget 998.76)"
+      },
+      {
+        "open_ts": 4195,
+        "symbol": null,
+        "pnl": 5.016926805192927,
+        "block_reason": "per-symbol notional cap 100% exceeded (1552.37 vs budget 999.04)"
+      },
+      {
+        "open_ts": 4205,
+        "symbol": null,
+        "pnl": -5.42558631311091,
+        "block_reason": "per-symbol notional cap 100% exceeded (2069.66 vs budget 998.79)"
+      },
+      {
+        "open_ts": 4236,
+        "symbol": null,
+        "pnl": 8.09844275360953,
+        "block_reason": "per-symbol notional cap 100% exceeded (2058.43 vs budget 998.65)"
+      },
+      {
+        "open_ts": 4262,
+        "symbol": null,
+        "pnl": -4.979992515979818,
+        "block_reason": "per-symbol notional cap 100% exceeded (2074.33 vs budget 998.61)"
+      },
+      {
+        "open_ts": 4293,
+        "symbol": null,
+        "pnl": -9.134985283630378,
+        "block_reason": "per-symbol notional cap 100% exceeded (2064.90 vs budget 998.56)"
+      },
+      {
+        "open_ts": 4300,
+        "symbol": null,
+        "pnl": 6.289415880041463,
+        "block_reason": "per-symbol notional cap 100% exceeded (2049.42 vs budget 998.71)"
+      },
+      {
+        "open_ts": 4312,
+        "symbol": null,
+        "pnl": -7.525064579654684,
+        "block_reason": "per-symbol notional cap 100% exceeded (2012.78 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4333,
+        "symbol": null,
+        "pnl": 2.7392354423773853,
+        "block_reason": "per-symbol notional cap 100% exceeded (1513.28 vs budget 998.94)"
+      },
+      {
+        "open_ts": 4364,
+        "symbol": null,
+        "pnl": 0.12965122799433837,
+        "block_reason": "per-symbol notional cap 100% exceeded (2050.17 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4395,
+        "symbol": null,
+        "pnl": -6.240640483110979,
+        "block_reason": "per-symbol notional cap 100% exceeded (1633.67 vs budget 998.86)"
+      },
+      {
+        "open_ts": 4409,
+        "symbol": null,
+        "pnl": 6.630570580342135,
+        "block_reason": "per-symbol notional cap 100% exceeded (1995.64 vs budget 998.70)"
+      },
+      {
+        "open_ts": 4440,
+        "symbol": null,
+        "pnl": -5.758291076813249,
+        "block_reason": "per-symbol notional cap 100% exceeded (1553.60 vs budget 998.94)"
+      },
+      {
+        "open_ts": 4444,
+        "symbol": null,
+        "pnl": 5.647688770822318,
+        "block_reason": "per-symbol notional cap 100% exceeded (2041.06 vs budget 998.69)"
+      },
+      {
+        "open_ts": 4452,
+        "symbol": null,
+        "pnl": 5.471828779692254,
+        "block_reason": "per-symbol notional cap 100% exceeded (1491.44 vs budget 999.01)"
+      },
+      {
+        "open_ts": 4458,
+        "symbol": null,
+        "pnl": 5.887480611611171,
+        "block_reason": "per-symbol notional cap 100% exceeded (2065.80 vs budget 998.71)"
+      },
+      {
+        "open_ts": 4464,
+        "symbol": null,
+        "pnl": 7.132399137650751,
+        "block_reason": "per-symbol notional cap 100% exceeded (2009.29 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4470,
+        "symbol": null,
+        "pnl": 7.1109749813878125,
+        "block_reason": "per-symbol notional cap 100% exceeded (2002.99 vs budget 998.73)"
+      },
+      {
+        "open_ts": 4476,
+        "symbol": null,
+        "pnl": 7.2907207443455295,
+        "block_reason": "per-symbol notional cap 100% exceeded (2105.36 vs budget 998.69)"
+      },
+      {
+        "open_ts": 4483,
+        "symbol": null,
+        "pnl": 6.130179226788799,
+        "block_reason": "per-symbol notional cap 100% exceeded (1974.71 vs budget 998.61)"
+      },
+      {
+        "open_ts": 4512,
+        "symbol": null,
+        "pnl": 6.3292659226240255,
+        "block_reason": "per-symbol notional cap 100% exceeded (2130.98 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4530,
+        "symbol": null,
+        "pnl": -6.30170558889788,
+        "block_reason": "per-symbol notional cap 100% exceeded (1574.05 vs budget 998.93)"
+      },
+      {
+        "open_ts": 4535,
+        "symbol": null,
+        "pnl": -8.145277237591564,
+        "block_reason": "per-symbol notional cap 100% exceeded (2130.49 vs budget 998.86)"
+      },
+      {
+        "open_ts": 4539,
+        "symbol": null,
+        "pnl": -5.977916337607525,
+        "block_reason": "per-symbol notional cap 100% exceeded (1633.28 vs budget 998.94)"
+      },
+      {
+        "open_ts": 4545,
+        "symbol": null,
+        "pnl": -3.2552372014175246,
+        "block_reason": "per-symbol notional cap 100% exceeded (2101.70 vs budget 998.84)"
+      },
+      {
+        "open_ts": 4576,
+        "symbol": null,
+        "pnl": 5.365655637822301,
+        "block_reason": "per-symbol notional cap 100% exceeded (1838.20 vs budget 998.82)"
+      },
+      {
+        "open_ts": 4589,
+        "symbol": null,
+        "pnl": 6.647488569804748,
+        "block_reason": "per-symbol notional cap 100% exceeded (2103.98 vs budget 998.74)"
+      },
+      {
+        "open_ts": 4599,
+        "symbol": null,
+        "pnl": 5.569697815155502,
+        "block_reason": "per-symbol notional cap 100% exceeded (1870.43 vs budget 998.73)"
+      },
+      {
+        "open_ts": 4616,
+        "symbol": null,
+        "pnl": 6.78796726126149,
+        "block_reason": "per-symbol notional cap 100% exceeded (2129.25 vs budget 998.70)"
+      },
+      {
+        "open_ts": 4630,
+        "symbol": null,
+        "pnl": -7.600748615914403,
+        "block_reason": "per-symbol notional cap 100% exceeded (2028.84 vs budget 998.63)"
+      },
+      {
+        "open_ts": 4653,
+        "symbol": null,
+        "pnl": -8.816670092267096,
+        "block_reason": "per-symbol notional cap 100% exceeded (2128.69 vs budget 998.61)"
+      },
+      {
+        "open_ts": 4664,
+        "symbol": null,
+        "pnl": 6.972916243443873,
+        "block_reason": "per-symbol notional cap 100% exceeded (1945.79 vs budget 998.75)"
+      },
+      {
+        "open_ts": 4670,
+        "symbol": null,
+        "pnl": 7.12553609824671,
+        "block_reason": "per-symbol notional cap 100% exceeded (2125.14 vs budget 998.64)"
+      },
+      {
+        "open_ts": 4680,
+        "symbol": null,
+        "pnl": 6.442791169804036,
+        "block_reason": "per-symbol notional cap 100% exceeded (2139.79 vs budget 998.76)"
+      },
+      {
+        "open_ts": 4700,
+        "symbol": null,
+        "pnl": -7.510144725046533,
+        "block_reason": "per-symbol notional cap 100% exceeded (2009.86 vs budget 998.60)"
+      },
+      {
+        "open_ts": 4709,
+        "symbol": null,
+        "pnl": -8.105108909918611,
+        "block_reason": "per-symbol notional cap 100% exceeded (2137.06 vs budget 998.69)"
+      },
+      {
+        "open_ts": 4716,
+        "symbol": null,
+        "pnl": 0.6136871841624242,
+        "block_reason": "per-symbol notional cap 100% exceeded (2121.22 vs budget 998.83)"
+      },
+      {
+        "open_ts": 4747,
+        "symbol": null,
+        "pnl": -8.198960876976395,
+        "block_reason": "per-symbol notional cap 100% exceeded (2120.79 vs budget 998.77)"
+      },
+      {
+        "open_ts": 4779,
+        "symbol": null,
+        "pnl": 5.0161600327430715,
+        "block_reason": "per-symbol notional cap 100% exceeded (2108.05 vs budget 998.78)"
+      },
+      {
+        "open_ts": 4810,
+        "symbol": null,
+        "pnl": -7.467378120962765,
+        "block_reason": "per-symbol notional cap 100% exceeded (1866.22 vs budget 998.78)"
+      },
+      {
+        "open_ts": 4815,
+        "symbol": null,
+        "pnl": -7.465907146680448,
+        "block_reason": "per-symbol notional cap 100% exceeded (2102.39 vs budget 998.90)"
+      },
+      {
+        "open_ts": 4819,
+        "symbol": null,
+        "pnl": 5.5830437224211655,
+        "block_reason": "per-symbol notional cap 100% exceeded (1911.49 vs budget 998.70)"
+      },
+      {
+        "open_ts": 4824,
+        "symbol": null,
+        "pnl": 5.189042693517694,
+        "block_reason": "per-symbol notional cap 100% exceeded (1623.42 vs budget 998.92)"
+      },
+      {
+        "open_ts": 4830,
+        "symbol": null,
+        "pnl": 6.528754032550403,
+        "block_reason": "per-symbol notional cap 100% exceeded (2109.02 vs budget 998.65)"
+      },
+      {
+        "open_ts": 4839,
+        "symbol": null,
+        "pnl": 5.101009300123513,
+        "block_reason": "per-symbol notional cap 100% exceeded (1574.06 vs budget 999.00)"
+      },
+      {
+        "open_ts": 4855,
+        "symbol": null,
+        "pnl": -3.3537656821637345,
+        "block_reason": "per-symbol notional cap 100% exceeded (2130.34 vs budget 998.72)"
+      },
+      {
+        "open_ts": 4886,
+        "symbol": null,
+        "pnl": -8.77949159164233,
+        "block_reason": "per-symbol notional cap 100% exceeded (2123.50 vs budget 998.65)"
+      },
+      {
+        "open_ts": 4909,
+        "symbol": null,
+        "pnl": -8.946101696553022,
+        "block_reason": "per-symbol notional cap 100% exceeded (2106.70 vs budget 998.78)"
+      },
+      {
+        "open_ts": 4915,
+        "symbol": null,
+        "pnl": 6.042961955118884,
+        "block_reason": "per-symbol notional cap 100% exceeded (2088.83 vs budget 998.58)"
+      },
+      {
+        "open_ts": 4929,
+        "symbol": null,
+        "pnl": -7.977589279875145,
+        "block_reason": "per-symbol notional cap 100% exceeded (1906.41 vs budget 998.83)"
+      },
+      {
+        "open_ts": 4953,
+        "symbol": null,
+        "pnl": -7.692808853803086,
+        "block_reason": "per-symbol notional cap 100% exceeded (2083.37 vs budget 998.65)"
+      },
+      {
+        "open_ts": 4970,
+        "symbol": null,
+        "pnl": 6.287539377001992,
+        "block_reason": "per-symbol notional cap 100% exceeded (2029.80 vs budget 998.76)"
+      },
+      {
+        "open_ts": 4984,
+        "symbol": null,
+        "pnl": 6.14646677355393,
+        "block_reason": "per-symbol notional cap 100% exceeded (1950.43 vs budget 998.72)"
+      },
+      {
+        "open_ts": 4991,
+        "symbol": null,
+        "pnl": 6.369670344343046,
+        "block_reason": "per-symbol notional cap 100% exceeded (2092.72 vs budget 998.80)"
+      },
+      {
+        "open_ts": 5021,
+        "symbol": null,
+        "pnl": -8.140405086420397,
+        "block_reason": "per-symbol notional cap 100% exceeded (2105.90 vs budget 998.63)"
+      },
+      {
+        "open_ts": 5049,
+        "symbol": null,
+        "pnl": 6.388469431801642,
+        "block_reason": "per-symbol notional cap 100% exceeded (2090.13 vs budget 998.92)"
+      },
+      {
+        "open_ts": 5069,
+        "symbol": null,
+        "pnl": 0.2818846750213503,
+        "block_reason": "per-symbol notional cap 100% exceeded (2101.72 vs budget 998.91)"
+      },
+      {
+        "open_ts": 5100,
+        "symbol": null,
+        "pnl": -8.502043440619243,
+        "block_reason": "per-symbol notional cap 100% exceeded (2104.36 vs budget 998.71)"
+      },
+      {
+        "open_ts": 5110,
+        "symbol": null,
+        "pnl": 5.789265361205513,
+        "block_reason": "per-symbol notional cap 100% exceeded (1946.27 vs budget 998.84)"
+      },
+      {
+        "open_ts": 5122,
+        "symbol": null,
+        "pnl": 8.084226362573153,
+        "block_reason": "per-symbol notional cap 100% exceeded (2099.07 vs budget 998.70)"
+      },
+      {
+        "open_ts": 5137,
+        "symbol": null,
+        "pnl": 8.307332851669022,
+        "block_reason": "per-symbol notional cap 100% exceeded (2029.76 vs budget 998.75)"
+      },
+      {
+        "open_ts": 5143,
+        "symbol": null,
+        "pnl": 5.280705027860594,
+        "block_reason": "per-symbol notional cap 100% exceeded (1686.45 vs budget 998.90)"
+      },
+      {
+        "open_ts": 5148,
+        "symbol": null,
+        "pnl": 4.550190045760989,
+        "block_reason": "per-symbol notional cap 100% exceeded (1570.75 vs budget 999.00)"
+      },
+      {
+        "open_ts": 5154,
+        "symbol": null,
+        "pnl": 9.32359000422424,
+        "block_reason": "per-symbol notional cap 100% exceeded (2153.79 vs budget 998.70)"
+      },
+      {
+        "open_ts": 5161,
+        "symbol": null,
+        "pnl": 7.074321093653945,
+        "block_reason": "per-symbol notional cap 100% exceeded (2171.34 vs budget 998.67)"
+      },
+      {
+        "open_ts": 5168,
+        "symbol": null,
+        "pnl": 6.9530126543112765,
+        "block_reason": "per-symbol notional cap 100% exceeded (2177.45 vs budget 998.59)"
+      },
+      {
+        "open_ts": 5177,
+        "symbol": null,
+        "pnl": 5.997202647429417,
+        "block_reason": "per-symbol notional cap 100% exceeded (2035.24 vs budget 998.79)"
+      },
+      {
+        "open_ts": 5186,
+        "symbol": null,
+        "pnl": -6.580352825972606,
+        "block_reason": "per-symbol notional cap 100% exceeded (1680.29 vs budget 998.93)"
+      },
+      {
+        "open_ts": 5196,
+        "symbol": null,
+        "pnl": 7.179593798767186,
+        "block_reason": "per-symbol notional cap 100% exceeded (2196.74 vs budget 998.71)"
+      },
+      {
+        "open_ts": 5206,
+        "symbol": null,
+        "pnl": 6.286303482284074,
+        "block_reason": "per-symbol notional cap 100% exceeded (1758.08 vs budget 998.89)"
+      },
+      {
+        "open_ts": 5220,
+        "symbol": null,
+        "pnl": 7.31630589515434,
+        "block_reason": "per-symbol notional cap 100% exceeded (2223.75 vs budget 998.66)"
+      },
+      {
+        "open_ts": 5230,
+        "symbol": null,
+        "pnl": -10.140058793868596,
+        "block_reason": "per-symbol notional cap 100% exceeded (2240.00 vs budget 998.63)"
+      },
+      {
+        "open_ts": 5238,
+        "symbol": null,
+        "pnl": 7.707169543753314,
+        "block_reason": "per-symbol notional cap 100% exceeded (2218.85 vs budget 998.81)"
+      },
+      {
+        "open_ts": 5244,
+        "symbol": null,
+        "pnl": 6.80588744436293,
+        "block_reason": "per-symbol notional cap 100% exceeded (2235.93 vs budget 998.72)"
+      },
+      {
+        "open_ts": 5259,
+        "symbol": null,
+        "pnl": -7.138408446647118,
+        "block_reason": "per-symbol notional cap 100% exceeded (1840.68 vs budget 998.82)"
+      },
+      {
+        "open_ts": 5287,
+        "symbol": null,
+        "pnl": -8.57199619737534,
+        "block_reason": "per-symbol notional cap 100% exceeded (2232.16 vs budget 998.74)"
+      },
+      {
+        "open_ts": 5294,
+        "symbol": null,
+        "pnl": -8.026052736713778,
+        "block_reason": "per-symbol notional cap 100% exceeded (2215.24 vs budget 998.70)"
+      },
+      {
+        "open_ts": 5301,
+        "symbol": null,
+        "pnl": -8.651903848533621,
+        "block_reason": "per-symbol notional cap 100% exceeded (2199.17 vs budget 998.77)"
+      },
+      {
+        "open_ts": 5308,
+        "symbol": null,
+        "pnl": -8.331430001525291,
+        "block_reason": "per-symbol notional cap 100% exceeded (2183.62 vs budget 998.75)"
+      },
+      {
+        "open_ts": 5315,
+        "symbol": null,
+        "pnl": -8.113251597457245,
+        "block_reason": "per-symbol notional cap 100% exceeded (2057.63 vs budget 998.74)"
+      },
+      {
+        "open_ts": 5320,
+        "symbol": null,
+        "pnl": 6.317867683500725,
+        "block_reason": "per-symbol notional cap 100% exceeded (2150.29 vs budget 998.76)"
+      },
+      {
+        "open_ts": 5331,
+        "symbol": null,
+        "pnl": -8.1750513560198,
+        "block_reason": "per-symbol notional cap 100% exceeded (2160.98 vs budget 998.75)"
+      },
+      {
+        "open_ts": 5344,
+        "symbol": null,
+        "pnl": 6.242921823560059,
+        "block_reason": "per-symbol notional cap 100% exceeded (2144.93 vs budget 998.77)"
+      },
+      {
+        "open_ts": 5358,
+        "symbol": null,
+        "pnl": 8.598161742746015,
+        "block_reason": "per-symbol notional cap 100% exceeded (2155.78 vs budget 998.70)"
+      },
+      {
+        "open_ts": 5367,
+        "symbol": null,
+        "pnl": 7.350334538903742,
+        "block_reason": "per-symbol notional cap 100% exceeded (2172.37 vs budget 998.69)"
+      },
+      {
+        "open_ts": 5381,
+        "symbol": null,
+        "pnl": 6.532245095963625,
+        "block_reason": "per-symbol notional cap 100% exceeded (2190.19 vs budget 998.74)"
+      },
+      {
+        "open_ts": 5401,
+        "symbol": null,
+        "pnl": 6.788322878407808,
+        "block_reason": "per-symbol notional cap 100% exceeded (2200.57 vs budget 998.76)"
+      },
+      {
+        "open_ts": 5409,
+        "symbol": null,
+        "pnl": 6.724577880824853,
+        "block_reason": "per-symbol notional cap 100% exceeded (2214.26 vs budget 998.73)"
+      },
+      {
+        "open_ts": 5423,
+        "symbol": null,
+        "pnl": 1.1571852107477927,
+        "block_reason": "per-symbol notional cap 100% exceeded (2229.09 vs budget 998.71)"
+      },
+      {
+        "open_ts": 5454,
+        "symbol": null,
+        "pnl": -8.54333059505263,
+        "block_reason": "per-symbol notional cap 100% exceeded (2230.84 vs budget 998.69)"
+      },
+      {
+        "open_ts": 5471,
+        "symbol": null,
+        "pnl": -3.751909205414584,
+        "block_reason": "per-symbol notional cap 100% exceeded (1871.75 vs budget 998.87)"
+      },
+      {
+        "open_ts": 5502,
+        "symbol": null,
+        "pnl": -8.464949456990299,
+        "block_reason": "per-symbol notional cap 100% exceeded (2206.23 vs budget 998.72)"
+      },
+      {
+        "open_ts": 5523,
+        "symbol": null,
+        "pnl": 6.908794029388451,
+        "block_reason": "per-symbol notional cap 100% exceeded (2029.98 vs budget 998.73)"
+      },
+      {
+        "open_ts": 5531,
+        "symbol": null,
+        "pnl": -8.866408429060696,
+        "block_reason": "per-symbol notional cap 100% exceeded (2205.47 vs budget 998.62)"
+      },
+      {
+        "open_ts": 5558,
+        "symbol": null,
+        "pnl": 7.197680988791502,
+        "block_reason": "per-symbol notional cap 100% exceeded (2184.30 vs budget 998.66)"
+      },
+      {
+        "open_ts": 5565,
+        "symbol": null,
+        "pnl": 6.821976793609187,
+        "block_reason": "per-symbol notional cap 100% exceeded (2198.57 vs budget 998.78)"
+      },
+      {
+        "open_ts": 5574,
+        "symbol": null,
+        "pnl": 5.20944853937507,
+        "block_reason": "per-symbol notional cap 100% exceeded (1785.54 vs budget 998.84)"
+      },
+      {
+        "open_ts": 5602,
+        "symbol": null,
+        "pnl": 5.537737431911178,
+        "block_reason": "per-symbol notional cap 100% exceeded (1634.65 vs budget 999.00)"
+      },
+      {
+        "open_ts": 5610,
+        "symbol": null,
+        "pnl": -7.853409503775445,
+        "block_reason": "per-symbol notional cap 100% exceeded (1917.74 vs budget 998.80)"
+      },
+      {
+        "open_ts": 5640,
+        "symbol": null,
+        "pnl": 6.611498160418006,
+        "block_reason": "per-symbol notional cap 100% exceeded (2220.93 vs budget 998.68)"
+      },
+      {
+        "open_ts": 5671,
+        "symbol": null,
+        "pnl": 6.906893208021273,
+        "block_reason": "per-symbol notional cap 100% exceeded (2231.72 vs budget 998.68)"
+      },
+      {
+        "open_ts": 5681,
+        "symbol": null,
+        "pnl": 7.594756036877542,
+        "block_reason": "per-symbol notional cap 100% exceeded (2246.40 vs budget 998.73)"
+      },
+      {
+        "open_ts": 5693,
+        "symbol": null,
+        "pnl": 6.105119934404279,
+        "block_reason": "per-symbol notional cap 100% exceeded (2077.25 vs budget 998.72)"
+      },
+      {
+        "open_ts": 5710,
+        "symbol": null,
+        "pnl": 3.85490968334172,
+        "block_reason": "per-symbol notional cap 100% exceeded (2274.62 vs budget 998.77)"
+      },
+      {
+        "open_ts": 5742,
+        "symbol": null,
+        "pnl": 1.5397989320191994,
+        "block_reason": "per-symbol notional cap 100% exceeded (1823.03 vs budget 998.90)"
+      },
+      {
+        "open_ts": 5773,
+        "symbol": null,
+        "pnl": 6.598510700955307,
+        "block_reason": "per-symbol notional cap 100% exceeded (2285.07 vs budget 998.55)"
+      },
+      {
+        "open_ts": 5793,
+        "symbol": null,
+        "pnl": -9.059555020458893,
+        "block_reason": "per-symbol notional cap 100% exceeded (2192.87 vs budget 998.65)"
+      },
+      {
+        "open_ts": 5821,
+        "symbol": null,
+        "pnl": 6.463381194676401,
+        "block_reason": "per-symbol notional cap 100% exceeded (2032.05 vs budget 998.67)"
+      },
+      {
+        "open_ts": 5835,
+        "symbol": null,
+        "pnl": 6.189423866225944,
+        "block_reason": "per-symbol notional cap 100% exceeded (2086.44 vs budget 998.73)"
+      },
+      {
+        "open_ts": 5845,
+        "symbol": null,
+        "pnl": -8.309737321428292,
+        "block_reason": "per-symbol notional cap 100% exceeded (1834.69 vs budget 998.89)"
+      },
+      {
+        "open_ts": 5866,
+        "symbol": null,
+        "pnl": 5.878873206597615,
+        "block_reason": "per-symbol notional cap 100% exceeded (2001.68 vs budget 998.75)"
+      },
+      {
+        "open_ts": 5876,
+        "symbol": null,
+        "pnl": 7.204286938181922,
+        "block_reason": "per-symbol notional cap 100% exceeded (2299.26 vs budget 998.56)"
+      },
+      {
+        "open_ts": 5896,
+        "symbol": null,
+        "pnl": 7.075241796233308,
+        "block_reason": "per-symbol notional cap 100% exceeded (2065.82 vs budget 998.73)"
+      },
+      {
+        "open_ts": 5907,
+        "symbol": null,
+        "pnl": -1.1699209319135107,
+        "block_reason": "per-symbol notional cap 100% exceeded (2325.81 vs budget 998.59)"
+      },
+      {
+        "open_ts": 5938,
+        "symbol": null,
+        "pnl": 7.018346441852512,
+        "block_reason": "per-symbol notional cap 100% exceeded (2326.30 vs budget 998.57)"
+      },
+      {
+        "open_ts": 5955,
+        "symbol": null,
+        "pnl": 1.6333536534704947,
+        "block_reason": "per-symbol notional cap 100% exceeded (2341.25 vs budget 998.73)"
+      },
+      {
+        "open_ts": 5986,
+        "symbol": null,
+        "pnl": 6.4458298249683015,
+        "block_reason": "per-symbol notional cap 100% exceeded (2047.82 vs budget 998.70)"
+      },
+      {
+        "open_ts": 5998,
+        "symbol": null,
+        "pnl": -1.5343689226228643,
+        "block_reason": "per-symbol notional cap 100% exceeded (2355.85 vs budget 998.61)"
+      },
+      {
+        "open_ts": 6001,
+        "symbol": null,
+        "pnl": 6.331626952038557,
+        "block_reason": "per-symbol notional cap 100% exceeded (1997.74 vs budget 1000.44)"
+      },
+      {
+        "open_ts": 6009,
+        "symbol": null,
+        "pnl": 5.190113989669795,
+        "block_reason": "per-symbol notional cap 100% exceeded (1657.25 vs budget 1000.53)"
+      },
+      {
+        "open_ts": 6023,
+        "symbol": null,
+        "pnl": 7.207343084487524,
+        "block_reason": "per-symbol notional cap 100% exceeded (2021.79 vs budget 1000.37)"
+      },
+      {
+        "open_ts": 6037,
+        "symbol": null,
+        "pnl": 7.071808771756899,
+        "block_reason": "per-symbol notional cap 100% exceeded (2036.58 vs budget 1000.32)"
+      },
+      {
+        "open_ts": 6054,
+        "symbol": null,
+        "pnl": -2.270951159471762,
+        "block_reason": "per-symbol notional cap 100% exceeded (2051.84 vs budget 1000.40)"
+      },
+      {
+        "open_ts": 6085,
+        "symbol": null,
+        "pnl": -8.222121287730063,
+        "block_reason": "per-symbol notional cap 100% exceeded (2047.34 vs budget 1000.46)"
+      },
+      {
+        "open_ts": 6090,
+        "symbol": null,
+        "pnl": 7.0090282933537935,
+        "block_reason": "per-symbol notional cap 100% exceeded (2031.91 vs budget 1000.35)"
+      },
+      {
+        "open_ts": 6121,
+        "symbol": null,
+        "pnl": 6.998730876466717,
+        "block_reason": "per-symbol notional cap 100% exceeded (2046.16 vs budget 1000.32)"
+      },
+      {
+        "open_ts": 6135,
+        "symbol": null,
+        "pnl": 7.121835752985429,
+        "block_reason": "per-symbol notional cap 100% exceeded (2060.42 vs budget 1000.29)"
+      },
+      {
+        "open_ts": 6144,
+        "symbol": null,
+        "pnl": 5.483957620884034,
+        "block_reason": "per-symbol notional cap 100% exceeded (1956.30 vs budget 1000.29)"
+      },
+      {
+        "open_ts": 6153,
+        "symbol": null,
+        "pnl": 7.305432993064194,
+        "block_reason": "per-symbol notional cap 100% exceeded (2076.03 vs budget 1000.33)"
+      },
+      {
+        "open_ts": 6161,
+        "symbol": null,
+        "pnl": 5.6069891873894235,
+        "block_reason": "per-symbol notional cap 100% exceeded (1620.06 vs budget 1000.56)"
+      },
+      {
+        "open_ts": 6168,
+        "symbol": null,
+        "pnl": 7.164184950180831,
+        "block_reason": "per-symbol notional cap 100% exceeded (2111.34 vs budget 1000.40)"
+      },
+      {
+        "open_ts": 6177,
+        "symbol": null,
+        "pnl": 6.446171590257209,
+        "block_reason": "per-symbol notional cap 100% exceeded (2125.96 vs budget 1000.35)"
+      },
+      {
+        "open_ts": 6187,
+        "symbol": null,
+        "pnl": 6.291407794041548,
+        "block_reason": "per-symbol notional cap 100% exceeded (2137.34 vs budget 1000.38)"
+      },
+      {
+        "open_ts": 6207,
+        "symbol": null,
+        "pnl": -8.585134518879512,
+        "block_reason": "per-symbol notional cap 100% exceeded (2150.41 vs budget 1000.28)"
+      },
+      {
+        "open_ts": 6227,
+        "symbol": null,
+        "pnl": -8.604579511965806,
+        "block_reason": "per-symbol notional cap 100% exceeded (2131.79 vs budget 1000.30)"
+      },
+      {
+        "open_ts": 6235,
+        "symbol": null,
+        "pnl": -8.083290991418254,
+        "block_reason": "per-symbol notional cap 100% exceeded (2115.06 vs budget 1000.30)"
+      },
+      {
+        "open_ts": 6257,
+        "symbol": null,
+        "pnl": -7.756598101402052,
+        "block_reason": "per-symbol notional cap 100% exceeded (2098.35 vs budget 1000.35)"
+      },
+      {
+        "open_ts": 6268,
+        "symbol": null,
+        "pnl": -8.062053951810425,
+        "block_reason": "per-symbol notional cap 100% exceeded (2083.71 vs budget 1000.44)"
+      },
+      {
+        "open_ts": 6279,
+        "symbol": null,
+        "pnl": -8.08578153007107,
+        "block_reason": "per-symbol notional cap 100% exceeded (2068.20 vs budget 1000.34)"
+      },
+      {
+        "open_ts": 6291,
+        "symbol": null,
+        "pnl": 6.500830972579993,
+        "block_reason": "per-symbol notional cap 100% exceeded (1980.38 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 6311,
+        "symbol": null,
+        "pnl": 6.232548751806207,
+        "block_reason": "per-symbol notional cap 100% exceeded (2062.58 vs budget 1000.38)"
+      },
+      {
+        "open_ts": 6319,
+        "symbol": null,
+        "pnl": -8.460585065256396,
+        "block_reason": "per-symbol notional cap 100% exceeded (2075.28 vs budget 1000.34)"
+      },
+      {
+        "open_ts": 6355,
+        "symbol": null,
+        "pnl": 6.978760855246975,
+        "block_reason": "per-symbol notional cap 100% exceeded (2006.16 vs budget 1000.33)"
+      },
+      {
+        "open_ts": 6361,
+        "symbol": null,
+        "pnl": 6.915045089409759,
+        "block_reason": "per-symbol notional cap 100% exceeded (2074.04 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 6367,
+        "symbol": null,
+        "pnl": 6.110010944536797,
+        "block_reason": "per-symbol notional cap 100% exceeded (2089.76 vs budget 1000.27)"
+      },
+      {
+        "open_ts": 6382,
+        "symbol": null,
+        "pnl": -9.20706187069721,
+        "block_reason": "per-symbol notional cap 100% exceeded (2100.36 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 6390,
+        "symbol": null,
+        "pnl": 7.102417357406228,
+        "block_reason": "per-symbol notional cap 100% exceeded (2082.89 vs budget 1000.38)"
+      },
+      {
+        "open_ts": 6407,
+        "symbol": null,
+        "pnl": -8.581347256341187,
+        "block_reason": "per-symbol notional cap 100% exceeded (2093.64 vs budget 1000.33)"
+      },
+      {
+        "open_ts": 6420,
+        "symbol": null,
+        "pnl": 6.654710047906432,
+        "block_reason": "per-symbol notional cap 100% exceeded (2078.46 vs budget 1000.43)"
+      },
+      {
+        "open_ts": 6435,
+        "symbol": null,
+        "pnl": 1.4349395368260938,
+        "block_reason": "per-symbol notional cap 100% exceeded (2091.11 vs budget 1000.34)"
+      },
+      {
+        "open_ts": 6466,
+        "symbol": null,
+        "pnl": 0.08085984947879232,
+        "block_reason": "per-symbol notional cap 100% exceeded (1814.52 vs budget 1000.49)"
+      },
+      {
+        "open_ts": 6497,
+        "symbol": null,
+        "pnl": 7.0934306428418,
+        "block_reason": "per-symbol notional cap 100% exceeded (2093.62 vs budget 1000.35)"
+      },
+      {
+        "open_ts": 6524,
+        "symbol": null,
+        "pnl": 6.197583788332012,
+        "block_reason": "per-symbol notional cap 100% exceeded (2108.83 vs budget 1000.30)"
+      },
+      {
+        "open_ts": 6551,
+        "symbol": null,
+        "pnl": -8.004007727163179,
+        "block_reason": "per-symbol notional cap 100% exceeded (2120.68 vs budget 1000.35)"
+      },
+      {
+        "open_ts": 6586,
+        "symbol": null,
+        "pnl": 8.486019630157797,
+        "block_reason": "per-symbol notional cap 100% exceeded (2107.63 vs budget 1000.37)"
+      },
+      {
+        "open_ts": 6593,
+        "symbol": null,
+        "pnl": 6.884953195603206,
+        "block_reason": "per-symbol notional cap 100% exceeded (2124.08 vs budget 1000.46)"
+      },
+      {
+        "open_ts": 6602,
+        "symbol": null,
+        "pnl": 7.485849098395886,
+        "block_reason": "per-symbol notional cap 100% exceeded (2136.85 vs budget 1000.41)"
+      },
+      {
+        "open_ts": 6618,
+        "symbol": null,
+        "pnl": -6.434409940861408,
+        "block_reason": "per-symbol notional cap 100% exceeded (2150.19 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 6649,
+        "symbol": null,
+        "pnl": 6.472863451218787,
+        "block_reason": "per-symbol notional cap 100% exceeded (2138.01 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 6673,
+        "symbol": null,
+        "pnl": 6.931465892191806,
+        "block_reason": "per-symbol notional cap 100% exceeded (2149.89 vs budget 1000.45)"
+      },
+      {
+        "open_ts": 6688,
+        "symbol": null,
+        "pnl": 6.925958049401551,
+        "block_reason": "per-symbol notional cap 100% exceeded (2162.81 vs budget 1000.41)"
+      },
+      {
+        "open_ts": 6697,
+        "symbol": null,
+        "pnl": 6.679922938811245,
+        "block_reason": "per-symbol notional cap 100% exceeded (2177.97 vs budget 1000.27)"
+      },
+      {
+        "open_ts": 6718,
+        "symbol": null,
+        "pnl": 6.830772378614203,
+        "block_reason": "per-symbol notional cap 100% exceeded (2190.65 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 6736,
+        "symbol": null,
+        "pnl": 6.477577080936698,
+        "block_reason": "per-symbol notional cap 100% exceeded (2203.09 vs budget 1000.29)"
+      },
+      {
+        "open_ts": 6747,
+        "symbol": null,
+        "pnl": 7.263399873187704,
+        "block_reason": "per-symbol notional cap 100% exceeded (2217.12 vs budget 1000.36)"
+      },
+      {
+        "open_ts": 6757,
+        "symbol": null,
+        "pnl": 8.065738884034841,
+        "block_reason": "per-symbol notional cap 100% exceeded (2231.26 vs budget 1000.33)"
+      },
+      {
+        "open_ts": 6763,
+        "symbol": null,
+        "pnl": 7.171649303285583,
+        "block_reason": "per-symbol notional cap 100% exceeded (2246.97 vs budget 1000.34)"
+      },
+      {
+        "open_ts": 6770,
+        "symbol": null,
+        "pnl": 7.6456110119883665,
+        "block_reason": "per-symbol notional cap 100% exceeded (2260.42 vs budget 1000.33)"
+      },
+      {
+        "open_ts": 6789,
+        "symbol": null,
+        "pnl": 7.012499761883561,
+        "block_reason": "per-symbol notional cap 100% exceeded (2277.91 vs budget 1000.38)"
+      },
+      {
+        "open_ts": 6803,
+        "symbol": null,
+        "pnl": 4.453995380120561,
+        "block_reason": "per-symbol notional cap 100% exceeded (2291.43 vs budget 1000.44)"
+      },
+      {
+        "open_ts": 6834,
+        "symbol": null,
+        "pnl": 8.465737666716795,
+        "block_reason": "per-symbol notional cap 100% exceeded (2300.07 vs budget 1000.22)"
+      },
+      {
+        "open_ts": 6846,
+        "symbol": null,
+        "pnl": 5.375350831721047,
+        "block_reason": "per-symbol notional cap 100% exceeded (1715.77 vs budget 1000.54)"
+      },
+      {
+        "open_ts": 6857,
+        "symbol": null,
+        "pnl": 7.0618036372896364,
+        "block_reason": "per-symbol notional cap 100% exceeded (2152.02 vs budget 1000.29)"
+      },
+      {
+        "open_ts": 6864,
+        "symbol": null,
+        "pnl": 7.912418655131517,
+        "block_reason": "per-symbol notional cap 100% exceeded (2342.28 vs budget 1000.30)"
+      },
+      {
+        "open_ts": 6870,
+        "symbol": null,
+        "pnl": 6.947271424160005,
+        "block_reason": "per-symbol notional cap 100% exceeded (2354.58 vs budget 1000.20)"
+      },
+      {
+        "open_ts": 6875,
+        "symbol": null,
+        "pnl": 6.166865354247331,
+        "block_reason": "per-symbol notional cap 100% exceeded (1868.02 vs budget 1000.43)"
+      },
+      {
+        "open_ts": 6886,
+        "symbol": null,
+        "pnl": 7.075749526168495,
+        "block_reason": "per-symbol notional cap 100% exceeded (2293.88 vs budget 1000.13)"
+      },
+      {
+        "open_ts": 6904,
+        "symbol": null,
+        "pnl": 7.010445241353272,
+        "block_reason": "per-symbol notional cap 100% exceeded (2398.22 vs budget 1000.08)"
+      },
+      {
+        "open_ts": 6923,
+        "symbol": null,
+        "pnl": 6.571724458904317,
+        "block_reason": "per-symbol notional cap 100% exceeded (2160.92 vs budget 1000.34)"
+      },
+      {
+        "open_ts": 6934,
+        "symbol": null,
+        "pnl": 2.607233134324157,
+        "block_reason": "per-symbol notional cap 100% exceeded (2426.26 vs budget 1000.10)"
+      },
+      {
+        "open_ts": 6965,
+        "symbol": null,
+        "pnl": -9.317062630141962,
+        "block_reason": "per-symbol notional cap 100% exceeded (2432.11 vs budget 1000.15)"
+      },
+      {
+        "open_ts": 6992,
+        "symbol": null,
+        "pnl": -2.5774143253810355,
+        "block_reason": "per-symbol notional cap 100% exceeded (2017.98 vs budget 1000.39)"
+      },
+      {
+        "open_ts": 7023,
+        "symbol": null,
+        "pnl": 7.30704314737674,
+        "block_reason": "per-symbol notional cap 100% exceeded (2407.46 vs budget 1000.11)"
+      },
+      {
+        "open_ts": 7035,
+        "symbol": null,
+        "pnl": 6.817771242779348,
+        "block_reason": "per-symbol notional cap 100% exceeded (2375.89 vs budget 1000.10)"
+      },
+      {
+        "open_ts": 7048,
+        "symbol": null,
+        "pnl": -10.173137572812802,
+        "block_reason": "per-symbol notional cap 100% exceeded (2435.15 vs budget 1000.15)"
+      },
+      {
+        "open_ts": 7074,
+        "symbol": null,
+        "pnl": 9.821517949599192,
+        "block_reason": "per-symbol notional cap 100% exceeded (2391.40 vs budget 1000.14)"
+      },
+      {
+        "open_ts": 7081,
+        "symbol": null,
+        "pnl": 9.079836918894602,
+        "block_reason": "per-symbol notional cap 100% exceeded (2436.92 vs budget 1000.12)"
+      },
+      {
+        "open_ts": 7091,
+        "symbol": null,
+        "pnl": 4.967798115539847,
+        "block_reason": "per-symbol notional cap 100% exceeded (1527.22 vs budget 1000.66)"
+      },
+      {
+        "open_ts": 7112,
+        "symbol": null,
+        "pnl": 6.123318415324457,
+        "block_reason": "per-symbol notional cap 100% exceeded (2069.11 vs budget 1000.24)"
+      },
+      {
+        "open_ts": 7136,
+        "symbol": null,
+        "pnl": -7.411063294146294,
+        "block_reason": "per-symbol notional cap 100% exceeded (1960.71 vs budget 1000.31)"
+      },
+      {
+        "open_ts": 7160,
+        "symbol": null,
+        "pnl": -10.513182586194782,
+        "block_reason": "per-symbol notional cap 100% exceeded (2462.05 vs budget 1000.12)"
+      },
+      {
+        "open_ts": 7169,
+        "symbol": null,
+        "pnl": -9.492780958301536,
+        "block_reason": "per-symbol notional cap 100% exceeded (2332.05 vs budget 1000.16)"
+      },
+      {
+        "open_ts": 7191,
+        "symbol": null,
+        "pnl": 7.32968569448218,
+        "block_reason": "per-symbol notional cap 100% exceeded (2420.01 vs budget 1000.20)"
+      },
+      {
+        "open_ts": 7198,
+        "symbol": null,
+        "pnl": 8.233778813287255,
+        "block_reason": "per-symbol notional cap 100% exceeded (2434.31 vs budget 1000.14)"
+      },
+      {
+        "open_ts": 7210,
+        "symbol": null,
+        "pnl": 5.550341309922037,
+        "block_reason": "per-symbol notional cap 100% exceeded (1878.50 vs budget 1000.42)"
+      },
+      {
+        "open_ts": 7216,
+        "symbol": null,
+        "pnl": 8.428073942998083,
+        "block_reason": "per-symbol notional cap 100% exceeded (2462.45 vs budget 1000.10)"
+      },
+      {
+        "open_ts": 7231,
+        "symbol": null,
+        "pnl": 6.7802304992888045,
+        "block_reason": "per-symbol notional cap 100% exceeded (2257.79 vs budget 1000.18)"
+      },
+      {
+        "open_ts": 7238,
+        "symbol": null,
+        "pnl": 7.148248885134781,
+        "block_reason": "per-symbol notional cap 100% exceeded (2492.96 vs budget 1000.01)"
+      },
+      {
+        "open_ts": 7251,
+        "symbol": null,
+        "pnl": 6.5320445163276535,
+        "block_reason": "per-symbol notional cap 100% exceeded (2117.85 vs budget 1000.29)"
+      },
+      {
+        "open_ts": 7269,
+        "symbol": null,
+        "pnl": -8.986430118105522,
+        "block_reason": "per-symbol notional cap 100% exceeded (1998.41 vs budget 1000.27)"
+      },
+      {
+        "open_ts": 7299,
+        "symbol": null,
+        "pnl": -6.538654331744755,
+        "block_reason": "per-symbol notional cap 100% exceeded (1772.67 vs budget 1000.46)"
+      },
+      {
+        "open_ts": 7315,
+        "symbol": null,
+        "pnl": 8.972949474044267,
+        "block_reason": "per-symbol notional cap 100% exceeded (2491.67 vs budget 1000.12)"
+      },
+      {
+        "open_ts": 7352,
+        "symbol": null,
+        "pnl": 8.164219824048589,
+        "block_reason": "per-symbol notional cap 100% exceeded (2172.99 vs budget 1000.14)"
+      },
+      {
+        "open_ts": 7361,
+        "symbol": null,
+        "pnl": 7.948773601117046,
+        "block_reason": "per-symbol notional cap 100% exceeded (2528.17 vs budget 1000.07)"
+      },
+      {
+        "open_ts": 7366,
+        "symbol": null,
+        "pnl": 7.486984477764194,
+        "block_reason": "per-symbol notional cap 100% exceeded (2544.79 vs budget 1000.08)"
+      },
+      {
+        "open_ts": 7371,
+        "symbol": null,
+        "pnl": 7.852598157745225,
+        "block_reason": "per-symbol notional cap 100% exceeded (2557.70 vs budget 1000.14)"
+      },
+      {
+        "open_ts": 7377,
+        "symbol": null,
+        "pnl": 5.7092845683025635,
+        "block_reason": "per-symbol notional cap 100% exceeded (2516.52 vs budget 1000.04)"
+      },
+      {
+        "open_ts": 7408,
+        "symbol": null,
+        "pnl": -8.875438486303594,
+        "block_reason": "per-symbol notional cap 100% exceeded (2335.79 vs budget 1000.13)"
+      },
+      {
+        "open_ts": 7424,
+        "symbol": null,
+        "pnl": 8.97124437686228,
+        "block_reason": "per-symbol notional cap 100% exceeded (2527.31 vs budget 1000.12)"
+      },
+      {
+        "open_ts": 7445,
+        "symbol": null,
+        "pnl": 1.739093907059497,
+        "block_reason": "per-symbol notional cap 100% exceeded (2565.55 vs budget 1000.09)"
+      },
+      {
+        "open_ts": 7476,
+        "symbol": null,
+        "pnl": -8.821443842347875,
+        "block_reason": "per-symbol notional cap 100% exceeded (2587.12 vs budget 999.89)"
+      },
+      {
+        "open_ts": 7507,
+        "symbol": null,
+        "pnl": -8.423935034350299,
+        "block_reason": "per-symbol notional cap 100% exceeded (2021.72 vs budget 1000.28)"
+      },
+      {
+        "open_ts": 7516,
+        "symbol": null,
+        "pnl": -5.861752156011267,
+        "block_reason": "per-symbol notional cap 100% exceeded (2554.08 vs budget 1000.08)"
+      },
+      {
+        "open_ts": 7547,
+        "symbol": null,
+        "pnl": 7.488054282703,
+        "block_reason": "per-symbol notional cap 100% exceeded (2541.07 vs budget 1000.09)"
+      },
+      {
+        "open_ts": 7559,
+        "symbol": null,
+        "pnl": -3.405610519395307,
+        "block_reason": "per-symbol notional cap 100% exceeded (2077.69 vs budget 1000.38)"
+      },
+      {
+        "open_ts": 7590,
+        "symbol": null,
+        "pnl": 4.605759817991321,
+        "block_reason": "per-symbol notional cap 100% exceeded (2548.53 vs budget 1000.12)"
+      },
+      {
+        "open_ts": 7621,
+        "symbol": null,
+        "pnl": 2.8719415014880627,
+        "block_reason": "per-symbol notional cap 100% exceeded (2279.99 vs budget 1000.21)"
+      },
+      {
+        "open_ts": 7652,
+        "symbol": null,
+        "pnl": 7.6940852304649,
+        "block_reason": "per-symbol notional cap 100% exceeded (2562.09 vs budget 1000.19)"
+      },
+      {
+        "open_ts": 7662,
+        "symbol": null,
+        "pnl": -9.734625216785673,
+        "block_reason": "per-symbol notional cap 100% exceeded (2575.83 vs budget 1000.02)"
+      },
+      {
+        "open_ts": 7692,
+        "symbol": null,
+        "pnl": 6.266417916809685,
+        "block_reason": "per-symbol notional cap 100% exceeded (2168.22 vs budget 1000.25)"
+      },
+      {
+        "open_ts": 7712,
+        "symbol": null,
+        "pnl": 8.61099133504294,
+        "block_reason": "per-symbol notional cap 100% exceeded (2457.96 vs budget 1000.07)"
+      },
+      {
+        "open_ts": 7721,
+        "symbol": null,
+        "pnl": 7.645963748265133,
+        "block_reason": "per-symbol notional cap 100% exceeded (2447.48 vs budget 1000.08)"
+      },
+      {
+        "open_ts": 7730,
+        "symbol": null,
+        "pnl": 4.881956350267526,
+        "block_reason": "per-symbol notional cap 100% exceeded (1658.43 vs budget 1000.54)"
+      },
+      {
+        "open_ts": 7751,
+        "symbol": null,
+        "pnl": -7.282628151793511,
+        "block_reason": "per-symbol notional cap 100% exceeded (1943.11 vs budget 1000.46)"
+      },
+      {
+        "open_ts": 7767,
+        "symbol": null,
+        "pnl": 6.708432265495162,
+        "block_reason": "per-symbol notional cap 100% exceeded (2600.30 vs budget 1000.00)"
+      },
+      {
+        "open_ts": 7798,
+        "symbol": null,
+        "pnl": -6.474231824334914,
+        "block_reason": "per-symbol notional cap 100% exceeded (1753.68 vs budget 1000.55)"
+      },
+      {
+        "open_ts": 7810,
+        "symbol": null,
+        "pnl": -7.632105434388135,
+        "block_reason": "per-symbol notional cap 100% exceeded (1725.20 vs budget 1000.50)"
+      },
+      {
+        "open_ts": 7816,
+        "symbol": null,
+        "pnl": 8.438973486718904,
+        "block_reason": "per-symbol notional cap 100% exceeded (2585.46 vs budget 1000.12)"
+      },
+      {
+        "open_ts": 7843,
+        "symbol": null,
+        "pnl": -10.293224325953997,
+        "block_reason": "per-symbol notional cap 100% exceeded (2602.91 vs budget 1000.16)"
+      },
+      {
+        "open_ts": 7857,
+        "symbol": null,
+        "pnl": -7.364360596168274,
+        "block_reason": "per-symbol notional cap 100% exceeded (1955.73 vs budget 1000.42)"
+      },
+      {
+        "open_ts": 7872,
+        "symbol": null,
+        "pnl": -7.094626651932922,
+        "block_reason": "per-symbol notional cap 100% exceeded (1967.88 vs budget 1000.42)"
+      },
+      {
+        "open_ts": 7878,
+        "symbol": null,
+        "pnl": 2.45200559356062,
+        "block_reason": "per-symbol notional cap 100% exceeded (2200.83 vs budget 1000.24)"
+      },
+      {
+        "open_ts": 7909,
+        "symbol": null,
+        "pnl": 4.985396778515371,
+        "block_reason": "per-symbol notional cap 100% exceeded (2113.14 vs budget 1000.32)"
+      },
+      {
+        "open_ts": 7940,
+        "symbol": null,
+        "pnl": -12.704682774897009,
+        "block_reason": "per-symbol notional cap 100% exceeded (2566.31 vs budget 999.92)"
+      },
+      {
+        "open_ts": 7960,
+        "symbol": null,
+        "pnl": -7.528167972053602,
+        "block_reason": "per-symbol notional cap 100% exceeded (2101.60 vs budget 1000.34)"
+      },
+      {
+        "open_ts": 7981,
+        "symbol": null,
+        "pnl": 5.340528543718031,
+        "block_reason": "per-symbol notional cap 100% exceeded (2526.36 vs budget 1000.13)"
+      },
+      {
+        "open_ts": 8006,
+        "symbol": null,
+        "pnl": -0.3963570942349699,
+        "block_reason": "per-symbol notional cap 100% exceeded (1999.53 vs budget 1002.07)"
+      },
+      {
+        "open_ts": 8037,
+        "symbol": null,
+        "pnl": -7.760782169164405,
+        "block_reason": "per-symbol notional cap 100% exceeded (2000.45 vs budget 1001.88)"
+      },
+      {
+        "open_ts": 8063,
+        "symbol": null,
+        "pnl": -7.772845373279861,
+        "block_reason": "per-symbol notional cap 100% exceeded (1984.42 vs budget 1001.86)"
+      },
+      {
+        "open_ts": 8093,
+        "symbol": null,
+        "pnl": -7.835802024065952,
+        "block_reason": "per-symbol notional cap 100% exceeded (1966.64 vs budget 1001.78)"
+      },
+      {
+        "open_ts": 8105,
+        "symbol": null,
+        "pnl": -7.839774279743611,
+        "block_reason": "per-symbol notional cap 100% exceeded (1952.45 vs budget 1001.93)"
+      },
+      {
+        "open_ts": 10001,
+        "symbol": null,
+        "pnl": -7.895759779312828,
+        "block_reason": "per-symbol notional cap 100% exceeded (1999.78 vs budget 1001.91)"
+      },
+      {
+        "open_ts": 10016,
+        "symbol": null,
+        "pnl": -6.610590337237161,
+        "block_reason": "per-symbol notional cap 100% exceeded (1500.82 vs budget 1002.10)"
+      },
+      {
+        "open_ts": 10050,
+        "symbol": null,
+        "pnl": -8.514925727329324,
+        "block_reason": "per-symbol notional cap 100% exceeded (1971.98 vs budget 1001.88)"
+      },
+      {
+        "open_ts": 10070,
+        "symbol": null,
+        "pnl": 5.108032632703491,
+        "block_reason": "per-symbol notional cap 100% exceeded (1815.69 vs budget 1001.84)"
+      },
+      {
+        "open_ts": 10085,
+        "symbol": null,
+        "pnl": -7.858037753563419,
+        "block_reason": "per-symbol notional cap 100% exceeded (1962.76 vs budget 1001.69)"
+      },
+      {
+        "open_ts": 10105,
+        "symbol": null,
+        "pnl": 5.535161461951724,
+        "block_reason": "per-symbol notional cap 100% exceeded (1927.76 vs budget 1001.74)"
+      },
+      {
+        "open_ts": 10116,
+        "symbol": null,
+        "pnl": 6.582297990307854,
+        "block_reason": "per-symbol notional cap 100% exceeded (1961.00 vs budget 1001.85)"
+      },
+      {
+        "open_ts": 10124,
+        "symbol": null,
+        "pnl": 5.875833772843557,
+        "block_reason": "per-symbol notional cap 100% exceeded (1975.36 vs budget 1001.82)"
+      },
+      {
+        "open_ts": 10129,
+        "symbol": null,
+        "pnl": 6.146488650848954,
+        "block_reason": "per-symbol notional cap 100% exceeded (1986.09 vs budget 1001.77)"
+      },
+      {
+        "open_ts": 10135,
+        "symbol": null,
+        "pnl": 6.019461301080802,
+        "block_reason": "per-symbol notional cap 100% exceeded (1999.12 vs budget 1001.70)"
+      },
+      {
+        "open_ts": 10140,
+        "symbol": null,
+        "pnl": 6.291419175261491,
+        "block_reason": "per-symbol notional cap 100% exceeded (2011.42 vs budget 1001.89)"
+      },
+      {
+        "open_ts": 10148,
+        "symbol": null,
+        "pnl": 5.845304185236884,
+        "block_reason": "per-symbol notional cap 100% exceeded (2023.02 vs budget 1001.73)"
+      },
+      {
+        "open_ts": 10158,
+        "symbol": null,
+        "pnl": -8.21782097518554,
+        "block_reason": "per-symbol notional cap 100% exceeded (2034.04 vs budget 1001.93)"
+      },
+      {
+        "open_ts": 10162,
+        "symbol": null,
+        "pnl": -9.608721629525885,
+        "block_reason": "per-symbol notional cap 100% exceeded (2017.77 vs budget 1001.78)"
+      },
+      {
+        "open_ts": 10166,
+        "symbol": null,
+        "pnl": 6.618305491697036,
+        "block_reason": "per-symbol notional cap 100% exceeded (1909.70 vs budget 1001.82)"
+      },
+      {
+        "open_ts": 10188,
+        "symbol": null,
+        "pnl": -8.46766129959831,
+        "block_reason": "per-symbol notional cap 100% exceeded (2010.46 vs budget 1001.90)"
+      },
+      {
+        "open_ts": 10202,
+        "symbol": null,
+        "pnl": -9.453160843740678,
+        "block_reason": "per-symbol notional cap 100% exceeded (1994.79 vs budget 1001.70)"
+      },
+      {
+        "open_ts": 10225,
+        "symbol": null,
+        "pnl": -7.564240676553581,
+        "block_reason": "per-symbol notional cap 100% exceeded (1973.97 vs budget 1001.86)"
+      },
+      {
+        "open_ts": 10234,
+        "symbol": null,
+        "pnl": 0.7877787409002921,
+        "block_reason": "per-symbol notional cap 100% exceeded (1960.31 vs budget 1001.90)"
+      },
+      {
+        "open_ts": 10265,
+        "symbol": null,
+        "pnl": -7.700081681953497,
+        "block_reason": "per-symbol notional cap 100% exceeded (1960.81 vs budget 1001.94)"
+      },
+      {
+        "open_ts": 10275,
+        "symbol": null,
+        "pnl": -7.133830461216211,
+        "block_reason": "per-symbol notional cap 100% exceeded (1945.20 vs budget 1001.99)"
+      }
+    ],
+    "foregone_pnl": 379.9707,
+    "net_pnl_unfiltered": 379.9707,
+    "net_pnl_admitted": 0,
+    "metrics_unfiltered": {
+      "n_trades": 272,
+      "win_rate": 0.6507,
+      "profit_factor": 1.5312,
+      "expectancy": 1.397,
+      "avg_win": 6.188,
+      "avg_loss": -7.5295,
+      "net_pnl": 379.9707,
+      "max_drawdown": 0.0703,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.2053,
+      "sortino_trade": 0.1526,
+      "fees": 455.4568,
+      "slippage": 242.4121,
+      "turnover": 1138290.64,
+      "exposure": 2.0924,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "metrics_admitted": {
+      "n_trades": 0,
+      "win_rate": 0.0,
+      "profit_factor": 0.0,
+      "expectancy": 0.0,
+      "avg_win": 0.0,
+      "avg_loss": 0.0,
+      "net_pnl": 0,
+      "max_drawdown": 0.0,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.0,
+      "sortino_trade": 0.0,
+      "fees": 0,
+      "slippage": 0,
+      "turnover": 0,
+      "exposure": 0.0,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "unfiltered_equity_final": 1383.0337,
+    "filtered_equity_final": 1003.0629
+  },
+  "validation_sizing_compatible": {
+    "data_provenance": "synthetic",
+    "rules": {
+      "enabled": true,
+      "daily_drawdown": {
+        "enabled": true,
+        "limit": 0.05,
+        "trailing": true
+      },
+      "overall_drawdown": {
+        "enabled": true,
+        "limit": 0.1,
+        "trailing": true
+      },
+      "profit_target": {
+        "enabled": true,
+        "target": 0.08
+      },
+      "max_leverage": {
+        "enabled": true,
+        "max": 3.0
+      },
+      "position_limits": {
+        "enabled": true,
+        "max_symbol_notional": 3.0,
+        "max_total_notional": 3.0,
+        "max_open_positions": 3
+      },
+      "min_trading_days": {
+        "enabled": true,
+        "min_days": 5
+      },
+      "news": {
+        "enabled": true,
+        "window_s": 1800.0,
+        "impacts": [
+          "high"
+        ]
+      },
+      "weekend": {
+        "enabled": true,
+        "friday_close_hour": 21,
+        "monday_open_hour": 1,
+        "flat_before_weekend": false
+      },
+      "consistency": {
+        "enabled": true,
+        "max_day_share": 0.3
+      },
+      "source": "",
+      "source_date": ""
+    },
+    "challenge": {
+      "verdict": "failed",
+      "binding_rule": "daily_drawdown",
+      "failures": [
+        "breach: daily_drawdown",
+        "min trading days not met (1 < 5)",
+        "consistency violated: day 0 contributed 100.0% of total profit (limit 30%)"
+      ],
+      "breaches": [
+        {
+          "rule": "daily_drawdown",
+          "ts": 10006.0,
+          "equity": 1411.8682,
+          "detail": "trailing daily drawdown 5.06% > limit 5.00% (ref 1487.06, equity 1411.87)"
+        }
+      ],
+      "profit_target_reached": true,
+      "profit_target_reached_ts": 5158.0,
+      "equity": 1409.3527,
+      "peak_equity": 1487.0568,
+      "trading_days": 1,
+      "min_trading_days": 5,
+      "min_days_met": false,
+      "consistency": {
+        "applicable": true,
+        "total_profit": 406.2897,
+        "max_day": 0,
+        "max_day_profit": 406.2897,
+        "max_day_share": 1.0,
+        "limit": 0.3,
+        "violated": true,
+        "reason": "day 0 contributed 100.0% of total profit (limit 30%)"
+      },
+      "news_evaluation": "unevaluated (no calendar data)",
+      "n_checked": 272,
+      "n_blocked": 20,
+      "open_positions": {},
+      "flat_before_weekend": []
+    },
+    "binding_rule": "breach: daily_drawdown",
+    "first_binding_ts": 10006.0,
+    "n_trades_unfiltered": 272,
+    "n_trades_admitted": 252,
+    "n_trades_blocked": 20,
+    "blocked_trades": [
+      {
+        "open_ts": 10016,
+        "symbol": null,
+        "pnl": -6.610590337237161,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10050,
+        "symbol": null,
+        "pnl": -8.514925727329324,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10070,
+        "symbol": null,
+        "pnl": 5.108032632703491,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10085,
+        "symbol": null,
+        "pnl": -7.858037753563419,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10105,
+        "symbol": null,
+        "pnl": 5.535161461951724,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10116,
+        "symbol": null,
+        "pnl": 6.582297990307854,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10124,
+        "symbol": null,
+        "pnl": 5.875833772843557,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10129,
+        "symbol": null,
+        "pnl": 6.146488650848954,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10135,
+        "symbol": null,
+        "pnl": 6.019461301080802,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10140,
+        "symbol": null,
+        "pnl": 6.291419175261491,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10148,
+        "symbol": null,
+        "pnl": 5.845304185236884,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10158,
+        "symbol": null,
+        "pnl": -8.21782097518554,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10162,
+        "symbol": null,
+        "pnl": -9.608721629525885,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10166,
+        "symbol": null,
+        "pnl": 6.618305491697036,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10188,
+        "symbol": null,
+        "pnl": -8.46766129959831,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10202,
+        "symbol": null,
+        "pnl": -9.453160843740678,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10225,
+        "symbol": null,
+        "pnl": -7.564240676553581,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10234,
+        "symbol": null,
+        "pnl": 0.7877787409002921,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10265,
+        "symbol": null,
+        "pnl": -7.700081681953497,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      },
+      {
+        "open_ts": 10275,
+        "symbol": null,
+        "pnl": -7.133830461216211,
+        "block_reason": "prop-firm breach latched: daily_drawdown"
+      }
+    ],
+    "foregone_pnl": -26.319,
+    "net_pnl_unfiltered": 379.9707,
+    "net_pnl_admitted": 406.2897,
+    "metrics_unfiltered": {
+      "n_trades": 272,
+      "win_rate": 0.6507,
+      "profit_factor": 1.5312,
+      "expectancy": 1.397,
+      "avg_win": 6.188,
+      "avg_loss": -7.5295,
+      "net_pnl": 379.9707,
+      "max_drawdown": 0.0703,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.2053,
+      "sortino_trade": 0.1526,
+      "fees": 455.4568,
+      "slippage": 242.4121,
+      "turnover": 1138290.64,
+      "exposure": 2.0924,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "metrics_admitted": {
+      "n_trades": 252,
+      "win_rate": 0.6627,
+      "profit_factor": 1.6407,
+      "expectancy": 1.6123,
+      "avg_win": 6.2303,
+      "avg_loss": -7.4609,
+      "net_pnl": 406.2897,
+      "max_drawdown": 0.0525,
+      "max_drawdown_source": "trade_pnl_path",
+      "sharpe_trade": 0.239,
+      "sortino_trade": 0.1731,
+      "fees": 424.2614,
+      "slippage": 225.0762,
+      "turnover": 1060406.52,
+      "exposure": 2.104,
+      "costs_known": true,
+      "calibration": null,
+      "false_positive_rate": null,
+      "opportunity_capture_rate": null
+    },
+    "unfiltered_equity_final": 1383.0337,
+    "filtered_equity_final": 1409.3527
+  },
+  "baseline_disabled_rules": {
+    "n_trades_blocked": 0,
+    "foregone_pnl": 0.0,
+    "net_pnl_admitted": 379.9707
+  },
+  "safe_updater_bound": {
+    "n_outcomes": 5000,
+    "direction": "all losses at stated p=0.9",
+    "cap": 0.5,
+    "final_offset": -0.5,
+    "max_abs_offset": 0.5,
+    "within_cap": true,
+    "n_capped_events": 4951,
+    "unbounded_would_be": -50.0
+  },
+  "notes": [
+    "SYNTHETIC data throughout (deterministic generator, planted flow->price edge; same walk-forward as Stage 10). Nothing here is a claim about any real prop firm or real markets.",
+    "The example rule values are EXAMPLES (see config/propfirm_example.yaml). A real challenge needs the firm's current official rules loaded as config.",
+    "The synthetic run spans a single event-time day (12000 ticks < 86400 s at 1 tick = 1 s), so the minimum-trading-days rule cannot be met on this data \u2014 that is a property of the synthetic run's length, not of the rule. The same one-day span makes the consistency rule bind trivially (all profit falls on one day) in the sizing-compatible variant.",
+    "Foregone profit = sum of the PnL of trades the rules blocked (what the unfiltered run made on them), measured on the same data \u2014 the cost of the rules, not a forecast.",
+    "runner wall time: 1.7 s"
+  ]
+}

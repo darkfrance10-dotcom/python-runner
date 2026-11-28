@@ -2184,3 +2184,174 @@ from inside `predator/` (147.36 s)** — `/tmp/pred-stage9-venv`
 existing module extended: `core/backtest.py` gained the keyword-only
 `details` option, default behaviour unchanged). All results synthetic
 where market data is involved.
+
+## 17. Stage 11 — Prop-firm compatibility adapter (Part 13) (28 Nov 2026)
+
+All numbers below are SYNTHETIC (deterministic generator, planted
+flow->price edge; same walk-forward as Stage 10, seeds 1/2) — no real
+recorded data exists yet. Full machine-readable report:
+`predator/stage11_report.json` (regenerable in ~2 s:
+`python run_backtest_stage11.py` from `predator/`).
+
+### 17.1 Rule inventory (all in `core/propfirm.py`, each independently enableable)
+
+| # | Rule | Enforcement | Latching |
+|---|---|---|---|
+| 1 | daily drawdown (static vs trailing) | `update_equity` on every equity observation; trailing vs intraday peak, static vs day-start | yes — manual reset only |
+| 2 | overall drawdown (static vs trailing) | same; trailing vs all-time peak, static vs initial capital | yes — manual reset only |
+| 3 | profit target | equity >= initial × (1 + target) sets `target_reached` (+ ts); reported, never auto-stops | no |
+| 4 | max leverage | new-order notional / equity <= max (independent of SURVIVOR's cap; stricter binds) | no |
+| 5 | position limits | per-symbol notional, total notional, max open positions (from fills seen) | no |
+| 6 | minimum trading days | distinct event-time days with a trade opened (counted, never assumed) | no |
+| 7 | news | no new positions within `window_s` either side of a high-impact event from the MACRO provider; NoOp provider => rule inert, reports `no_calendar_data`, challenge marks news UNEVALUATED (never passed, never failed) | no |
+| 8 | weekend | no new positions Fri `friday_close_hour`:00 UTC → Mon `monday_open_hour`:00 UTC (event time); `flat_before_weekend` only REPORTS open positions, never closes them | no |
+| 9 | consistency | no single event-time day > `max_day_share` of total profit (only when total > 0; otherwise not-applicable) | no |
+
+WIRING (recorded decision): the adapter sits AFTER SURVIVOR —
+ARBITER decides, SURVIVOR approves via `check_order`, and only then
+does `PropFirmAdapter.check_order(survivor_result, ...)` run. An
+order is approved only when BOTH approve. SURVIVOR's veto is
+absolute and is passed through verbatim (its reason is preserved,
+the adapter only adds that it never overrides SURVIVOR); an adapter
+approval without a SURVIVOR approval is not an approval. The
+adapter never sizes, never places or closes an order — it gates NEW
+positions only. Drawdown breaches are detected in `update_equity`
+(eager, like SURVIVOR's halt check), not only when an order is
+attempted, and latch until `manual_reset` (SURVIVOR's manual-resume
+discipline; the breach stays in history).
+
+TRAILING MATH (exact, tested): peak = highest equity ever seen;
+day_peak = highest equity on the current event-time day; day_start =
+equity at the first update of the day. Trailing DD = (peak −
+equity)/peak; static daily = (day_start − equity)/day_start; static
+overall = (initial − equity)/initial. All fractions of the
+REFERENCE equity, never of the falling equity (dividing by the
+current equity would shrink the measured drawdown as the account
+falls). Tests prove the distinction: at peak 1100 / equity 1040 /
+day-start 1000, trailing daily breaches (5.45% > 5%) while static
+does not (+4% on the day); at peak 1100 / equity 950, trailing
+overall breaches (13.6% > 10%) while static does not (−5%).
+
+CONFIG: `PropFirmRules` (nested dicts, `from_dict` / `to_dict` /
+env vars `PROPFIRM_*` / JSON). Unknown keys raise — a typo'd rule
+name never silently drops a rule. YAML loading uses a stdlib-only
+subset parser (`_parse_yaml_subset`) because PyYAML is not in
+`requirements.txt` or the test venv; anything outside the subset
+raises instead of mis-parsing. Template:
+`predator/config/propfirm_example.yaml` (daily 5% trailing, overall
+10% trailing, target 8%, leverage 3x, per-symbol 100%, total 150%,
+max open 3, min days 5, news 30 min high-impact, weekend Fri 21:00
+→ Mon 01:00 UTC, consistency 30%).
+
+### 17.2 Firm-rule sourcing — honesty note
+
+NO real firm's rules are hardcoded, named, or claimed anywhere in
+this stage. The template values are labelled EXAMPLE in the file
+header and in every report. No firm is named as permitting automated
+trading: the module docstring and the template both state the
+operator MUST check the firm's current official documentation
+before using any rule set (firms change rules; many forbid
+automated / copy trading outright). No web research into any
+specific firm's published rules was done for this stage, so there
+is nothing to cite — if a future operator loads a firm's published
+rules, the config carries `source` + `source_date` fields (accepted
+and preserved by `from_dict`) so the provenance is auditable, and
+the values must be marked "as published on <date>, verify before
+use".
+
+### 17.3 SafeUpdater cumulative-offset bound (Stage 10 follow-up)
+
+The Stage 10 finding is closed. `SafeUpdater` gains
+`MAX_CUMULATIVE_OFFSET = 0.5` (log-odds units; at p=0.5 that moves
+the probability to 0.62/0.38 — a meaningful but bounded
+correction): `apply_outcome` clamps the cumulative offset per head
+to ±0.5, applying a step partially up to the cap and logging it as
+`capped`. Optional per-outcome `decay` (default 0.0, off) shrinks
+the existing offset by (1 − decay) before each step — an
+additional bound, not a replacement. Persisted offsets from before
+Stage 11 are clamped on load (`from_state`), so no restored state
+can carry an unbounded offset (the Stage 10 shadow value −4.7491
+loads as −0.5).
+
+EVIDENCE (measured, in the test suite and the runner): 5000
+same-direction matured outcomes (p=0.9, y=0 — the Stage 10 failure
+mode) end at offset −0.5 exactly, max |offset| 0.5, 4951 capped
+events; the unbounded walk would have been −50.0. The mirror
+sequence ends at +0.5. With decay 0.1 the offset converges to the
+fixed point −0.1 and fades back toward 0 once the streak stops.
+The per-step cap (0.01) and drift guard (0.05) are unchanged; the
+Stage 9 tests that assert them still pass unmodified.
+
+### 17.4 Backtest validation (Stage 10 framework, SYNTHETIC)
+
+Runner `run_backtest_stage11.py` re-runs the Stage 10 pooled
+walk-forward (n=12000, 4 folds, 272 trades) and replays its trades
++ chained equity curves through `validate_challenge`. The replay
+gates trades against a FILTERED equity path (curve minus the drift
+between unfiltered and admitted closed PnL — the intraday shape is
+kept; one documented residual remains: the unfiltered curve's
+unrealized mark of a blocked trade while it would have been open,
+bounded by one trade's open PnL, ~$3.06 here — the filtered final
+equity is $1409.35 vs $1406.29 = 1000 + admitted net).
+
+(a) EXAMPLE TEMPLATE — verdict PENDING (not a pass, not a breach):
+no drawdown breach, but the profit target was never reached
+(because no trade was admitted) and 0/5 trading days were met.
+(b) BINDING RULE: per-symbol notional cap 100% — first block at
+ts=4009 (notional $1999.85 vs budget $998.81). The backtest sizes
+through SURVIVOR's Stage 2 `size()` (leverage cap only, no
+exposure caps), so its trades carry ~2x-equity notional and the
+example cap blocks all 272 of them.
+(c) COST OF THE RULES: 272 → 0 admitted, net PnL +$379.97 →
+$0.00, foregone profit +$379.97 (all of it), win rate 0.6507 → 0.0.
+Baseline sanity: with every rule disabled, 0 trades blocked,
+foregone $0.00 — the adapter adds vetoes, never invents trades.
+
+SIZING-COMPATIBLE VARIANT (same replay, position limits and
+leverage loosened to 3x — the backtest's sizing envelope — so the
+remaining rules can be exercised; a measurement device, not a
+different claim): verdict FAILED. Binding rule: trailing daily
+drawdown breach at ts=10006 (5.06% > 5%, peak $1487.06 →
+$1411.87), which latched and blocked the losing tail. 272 → 252
+admitted (20 blocked); net PnL +$379.97 → +$406.29, foregone
+−$26.32 (NEGATIVE — the blocked trades were net losers, so the
+rules saved $26.32 on this data); win rate 0.6507 → 0.6627, PF
+1.5312 → 1.6407, MDD 7.03% → 5.25%. Profit target reached (True).
+Other failures: min trading days 1 < 5, and consistency violated
+(day 0 contributed 100.0% of total profit vs the 30% limit).
+Both remaining failures are properties of the synthetic run, not
+of the rules: the whole 12000-tick run spans ONE event-time day
+(12000 s < 86400 s), so a 5-day minimum cannot be met and all
+profit necessarily falls on one day. A multi-day run is needed
+before min-days / consistency can be measured non-trivially —
+recorded as a Stage 12/13 validation item, not claimed here.
+
+### 17.5 Test evidence
+
+New `predator/tests/test_propfirm_stage11.py` (25 tests): daily DD
+trailing follows the peak / static uses day-start, overall DD
+trailing vs static, breach latching + manual reset, profit target
+detection, leverage cap, position limits (per-symbol / total / max
+open, incl. close frees the slot), min trading days counted,
+consistency on a dominant day / balanced days / non-positive total,
+news blocks near a canned high-impact event (29 min in, 31 min
+out, after-event too) and ignores a medium event, news inert with
+NoOp data (challenge: unevaluated), weekend blocks Friday-late /
+Sat / Sun / Monday-before-01:00 on event time and not Friday 20:00
+or Monday 01:00, SURVIVOR supremacy (halt => adapter blocks with
+SURVIVOR's reason verbatim; forged non-approval => no order; both
+approve => approved; adapter veto on a SURVIVOR approval still
+blocks), SafeUpdater bound (5000 outcomes => ±0.5, decay fixed
+point, legacy-offset clamp on load), config (example template
+loads + round-trips, unknown top-level/nested keys rejected,
+disabled rules inert, single-rule disable, env vars, JSON),
+adapter state round-trip, `validate_challenge` binding-rule
+identification (consistency + daily-drawdown scenarios), committed
+`stage11_report.json` structure + foregone-profit arithmetic.
+**Full suite: 312 passed from the repo root (148.56 s) AND 312
+passed from inside `predator/` (149.58 s)** — `/tmp/pred-stage9-venv`
+(Python 3.12.3, pytest 9.2.0), 28 Nov 2026. Breakdown: 287 Stage
+1–10 + 25 new Stage 11. No regressions, no existing test touched
+(one existing module extended: `core/loss_analysis.py` gained the
+cumulative cap + decay, per-step cap and drift guard unchanged).
+All results synthetic where market data is involved.

@@ -63,6 +63,19 @@ SAFE ONLINE LEARNING (``SafeUpdater``):
 - DRIFT GUARD: a proposed step larger than ``DRIFT_LIMIT`` (0.05) is
   damped to ``MAX_UPDATE_STEP`` AND flagged ``drift_tripped`` — it is
   never applied silently at full strength.
+- CUMULATIVE CAP (Stage 11, Part 13 follow-up to the Stage 10 shadow
+  finding): the cumulative offset per head is clamped to
+  ``±MAX_CUMULATIVE_OFFSET`` (0.5 log-odds — at p=0.5 that moves the
+  probability to 0.62 / 0.38, a meaningful but bounded correction).
+  The per-step cap alone did NOT bound the total: the Stage 10 shadow
+  run walked the offset to −4.7491 over 4970 same-direction outcomes
+  and the shadow probability to ~0.009. With the cap, no sequence of
+  outcomes — however long, however one-sided — can push any head's
+  offset beyond ±0.5. A step that would cross the cap is applied
+  partially (up to the cap) and logged as ``capped``. Optional
+  per-outcome ``decay`` (default 0.0, off) shrinks the existing offset
+  by ``(1 - decay)`` before each new step, so old evidence fades; it
+  is an additional bound, not a replacement for the cap.
 - MATURED OUTCOMES ONLY: ``apply_outcome`` refuses in-flight / open
   labels (``resolved=False`` raises). The analyzer only ever feeds it
   closed trades.
@@ -125,6 +138,11 @@ DEMOTE_MIN_N = 20             # demotion: >= 20 resolved trades for a head
 DEMOTE_EXCESS = 0.15          # demotion: loss rate - expected >= 0.15
 MAX_UPDATE_STEP = 0.01        # safe-update bound (log-odds offset units)
 DRIFT_LIMIT = 0.05            # drift guard: proposed step above this trips
+MAX_CUMULATIVE_OFFSET = 0.5   # Stage 11: cumulative offset cap per head
+# (log-odds units). The Stage 10 shadow run reached -4.7491 with a
+# per-step cap only; 0.5 bounds the total walk while still allowing a
+# real correction (p=0.5 -> 0.62 at +0.5). Any value is a judgement
+# call, not a fitted constant — re-check once real outcomes exist.
 EXPECTED_SLIPPAGE_DEFAULT_BPS = 2.0  # when no evaluation cost exists
 P_BUCKET_WIDTH = 0.1          # overconfidence buckets: 0.5-0.6, ..., 0.9-1.0
 
@@ -335,12 +353,20 @@ class SafeUpdater:
     """
 
     def __init__(self, lr: float = 0.05, max_step: float = MAX_UPDATE_STEP,
-                 drift_limit: float = DRIFT_LIMIT):
+                 drift_limit: float = DRIFT_LIMIT,
+                 max_cumulative_offset: float = MAX_CUMULATIVE_OFFSET,
+                 decay: float = 0.0):
         self.lr = float(lr)
         self.max_step = float(max_step)
         self.drift_limit = float(drift_limit)
+        if max_cumulative_offset <= 0:
+            raise ValueError("max_cumulative_offset must be > 0")
+        self.max_cumulative_offset = float(max_cumulative_offset)
+        if not 0.0 <= float(decay) < 1.0:
+            raise ValueError("decay must be in [0, 1)")
+        self.decay = float(decay)
         self.offsets: dict[str, float] = {}   # head -> cumulative offset
-        self.events: list[dict] = []          # damped / drift events
+        self.events: list[dict] = []          # damped / drift / capped events
 
     def bounded_step(self, proposed: float) -> tuple[float, bool, bool]:
         """Clamp one proposed step. Returns (applied, damped, drift_tripped).
@@ -366,13 +392,31 @@ class SafeUpdater:
             raise ValueError(f"y must be 0 or 1, got {y!r}")
         proposed = self.lr * (int(y) - float(p_stated))
         applied, damped, drift = self.bounded_step(proposed)
-        self.offsets[head] = self.offsets.get(head, 0.0) + applied
+        # Stage 11 cumulative bound: decay first (old evidence fades),
+        # then clamp the TOTAL offset to +/-max_cumulative_offset. A
+        # step that would cross the cap is applied partially, up to
+        # the cap, and logged as capped — the offset can never walk
+        # past the bound, however long the same-direction sequence.
+        prior = self.offsets.get(head, 0.0) * (1.0 - self.decay)
+        new_offset = prior + applied
+        cap = self.max_cumulative_offset
+        capped = False
+        if new_offset > cap:
+            applied = cap - prior
+            new_offset = cap
+            capped = True
+        elif new_offset < -cap:
+            applied = -cap - prior
+            new_offset = -cap
+            capped = True
+        self.offsets[head] = new_offset
         rec = {"head": head, "ts": float(ts), "p_stated": round(float(p_stated), 4),
                "y": int(y), "proposed": round(proposed, 4),
                "applied": round(applied, 4), "damped": damped,
                "drift_tripped": drift,
+               "capped": capped,
                "offset": round(self.offsets[head], 4)}
-        if damped or drift:
+        if damped or drift or capped:
             self.events.append(rec)
         return rec
 
@@ -398,13 +442,23 @@ class SafeUpdater:
     def state_dict(self) -> dict:
         return {"lr": self.lr, "max_step": self.max_step,
                 "drift_limit": self.drift_limit,
+                "max_cumulative_offset": self.max_cumulative_offset,
+                "decay": self.decay,
                 "offsets": dict(self.offsets), "events": list(self.events)}
 
     @classmethod
     def from_state(cls, d: dict) -> "SafeUpdater":
         obj = cls(lr=d.get("lr", 0.05), max_step=d.get("max_step", MAX_UPDATE_STEP),
-                  drift_limit=d.get("drift_limit", DRIFT_LIMIT))
-        obj.offsets = {str(k): float(v) for k, v in (d.get("offsets") or {}).items()}
+                  drift_limit=d.get("drift_limit", DRIFT_LIMIT),
+                  max_cumulative_offset=d.get(
+                      "max_cumulative_offset", MAX_CUMULATIVE_OFFSET),
+                  decay=d.get("decay", 0.0))
+        # A pre-Stage-11 persisted offset may exceed the cap (the
+        # Stage 10 shadow run reached -4.7491): clamp on load so no
+        # restored state can carry an unbounded offset.
+        cap = obj.max_cumulative_offset
+        obj.offsets = {str(k): max(-cap, min(cap, float(v)))
+                       for k, v in (d.get("offsets") or {}).items()}
         obj.events = list(d.get("events") or [])
         return obj
 
