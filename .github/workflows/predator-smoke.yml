@@ -21,3 +21,6 @@ jobs:
 
       - name: Binance feed smoke test (20 s)
         run: cd predator && python -m engine.market_data
+
+      - name: Probe endpoints Binance (REST + WS)
+        run: cd predator && python probe_binance.py
