@@ -1,0 +1,31 @@
+name: probe-exchanges
+
+# Probe Bybit + OKX public REST/WS reachability from a GitHub Actions runner
+# (Stage 1, first task — decides whether perps live on runners or need a
+# non-US VPS). Read-only, no secrets. Serialized probes, one at a time.
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: predator-v2
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install websockets>=12
+
+      - name: Probe Bybit + OKX + Binance Vision (control)
+        run: cd predator && python probe_exchanges.py --out probe_exchanges_results.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-exchanges-results
+          path: predator/probe_exchanges_results.json
