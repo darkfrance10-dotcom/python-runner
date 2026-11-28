@@ -1,0 +1,35 @@
+name: watchdog
+
+# Chien de garde : toutes les 30 min, vérifie qu'un run never-stop est
+# actif (en cours ou en attente). Sinon, en lance un. Couvre les cas où
+# la relance automatique ou le cron auraient raté.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check and restart if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=$(gh run list --workflow never-stop.yml --limit 1 --json status -q '.[0].status' -R "$GITHUB_REPOSITORY")
+          echo "Dernier run never-stop : ${STATUS:-aucun}"
+          if [ "$STATUS" = "in_progress" ] || [ "$STATUS" = "queued" ] || [ "$STATUS" = "waiting" ] || [ "$STATUS" = "requested" ]; then
+            echo "Un run est actif — rien à faire."
+            exit 0
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/contents/state/STOP" --silent >/dev/null 2>&1; then
+            echo "STOP présent — pas de relance."
+            exit 0
+          fi
+          echo "Aucun run actif — relance."
+          gh workflow run never-stop.yml --ref main

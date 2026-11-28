@@ -1,0 +1,68 @@
+name: never-stop
+
+# VPS gratuit "qui ne s'arrête (presque) jamais" — repo PUBLIC = illimité.
+# Un run dure max ~5 h 40 (cap GitHub : 6 h), puis :
+#  1. fin propre -> le run se relance tout seul (workflow_dispatch),
+#  2. cron toutes les 6 h en filet de sécurité,
+#  3. watchdog toutes les 30 min : relance si aucun run n'est actif.
+# Trou résiduel : ~1-3 min à chaque relais + retards cron éventuels.
+# Ce n'est PAS un vrai VPS permanent : pour du 24/7 sans coupure, il
+# faut Oracle Always Free (carte bancaire exigée). Voir README.
+# Kill-switch : créer state/STOP dans le repo -> plus aucune relance.
+on:
+  schedule:
+    - cron: "10 */6 * * *"  # filet de sécurité toutes les 6 h
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Durée du run en minutes (test : 3, prod : 340)"
+        required: false
+        default: "340"
+
+concurrency:
+  group: never-stop
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Run host (superviseur du bot)
+        env:
+          RUN_MINUTES: ${{ github.event.inputs.minutes || '340' }}
+        run: python -u host.py
+
+      - name: Commit state back
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state/ || true
+          git diff --cached --quiet || git commit -m "never-stop state [skip ci]"
+          git push || true
+
+      - name: Retrigger next run
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f state/STOP ]; then echo "STOP présent — pas de relance."; exit 0; fi
+          git pull --quiet origin main || true
+          if [ -f state/STOP ]; then echo "STOP présent — pas de relance."; exit 0; fi
+          gh workflow run never-stop.yml --ref main
+          echo "Run suivant déclenché."

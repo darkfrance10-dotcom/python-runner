@@ -4,6 +4,26 @@
 > aucun broker connecté, aucune clé API. Le jour du réel, ce ne sera pas
 > ici (Actions a des coupures toutes les 6 h) mais sur un vrai VPS.
 
+## 🟢 LIVE — 28 nov. 2026
+- Repo : https://github.com/darkfrance10-dotcom/python-runner (PUBLIC)
+- Test ping sur Actions : **PASS** — run 46089971757, 19 s, « Yahoo OK depuis
+  ce runner » (6E=F, dernier close 27 nov. 18:00 UTC, 1,0944).
+- Prochain signal : lun. 30 nov. 09:15 UTC, règlement 16:05 UTC (lun-ven).
+
+## VPS « qui ne s'arrête (presque) jamais » — never-stop
+
+- `bot.py` = le bot (placeholder pour l'instant — l'agent de Zod le
+  remplace, contrat dans `BOT_CONTRACT.md`). `host.py` = superviseur
+  (relance le bot en cas de crash, arrêt propre à 5 h 40).
+- `never-stop.yml` : run de 5 h 40, puis le run se relance tout seul ;
+  cron toutes les 6 h + `watchdog.yml` toutes les 30 min en filet.
+  Trou résiduel : ~1-3 min par relais. Kill-switch : créer `state/STOP`.
+- Honnêteté : ce n'est pas un vrai VPS permanent — GitHub Actions est
+  fait pour du CI, un enchaînement 24/7 peut être vu comme un détournement
+  (bannissement du repo possible). Le vrai 24/7 sans coupure reste Oracle
+  Always Free (carte exigée). Le bot papier v4 quotidien n'est pas
+  concerné : ce sont de courtes tâches planifiées, l'usage normal d'Actions.
+
 ## État démo (28 nov. 2026)
 
 - Capital : **9 997,11 $** (départ 10 000 $) — 3 trades papier :
