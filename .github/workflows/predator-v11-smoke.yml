@@ -1,0 +1,65 @@
+name: predator-v11-smoke
+
+# Test de fumée : démarre la v1.1 ~150 s sur le flux spot Binance Vision
+# (public, pas de géo-bloc) et vérifie que des événements arrivent dans la DB.
+# La v1.1 telle que livrée pointe sur fstream/fapi (HTTP 451 depuis les
+# runners US) : le flux est donc redirigé via BINANCE_*_URL + DEPTH_PATH.
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Durée du test en secondes"
+        required: false
+        default: "150"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install deps
+        run: pip install -r predator-v11/requirements.txt
+
+      - name: Run v1.1 (Vision spot, ~150 s)
+        env:
+          TRADING_MODE: PAPER
+          LIVE_TRADING_ENABLED: "false"
+          INITIAL_CAPITAL: "1000"
+          SYMBOLS: BTCUSDT,ETHUSDT,SOLUSDT
+          BINANCE_WS_URL: wss://data-stream.binance.vision/stream
+          BINANCE_REST_URL: https://data-api.binance.vision
+          BINANCE_DEPTH_PATH: /api/v3/depth
+          DB_PATH: ${{ github.workspace }}/state/predator-v11/smoke.db
+        run: |
+          cd predator-v11
+          timeout ${{ github.event.inputs.seconds || '150' }} python3 -u -m predator || [ $? -eq 124 ]
+          echo "Run terminé (timeout attendu)."
+
+      - name: Check DB evidence
+        run: |
+          python3 - <<'EOF'
+          import sqlite3, sys
+          db = "${{ github.workspace }}/state/predator-v11/smoke.db"
+          c = sqlite3.connect(db)
+          ev = c.execute("SELECT symbol, kind, COUNT(*) FROM events GROUP BY symbol, kind").fetchall()
+          sig = c.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+          tr = c.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+          snap = c.execute("SELECT equity FROM snapshots ORDER BY id DESC LIMIT 1").fetchall()
+          print("events:", ev)
+          print("signals:", sig, "| trades:", tr, "| last equity:", snap)
+          total = sum(n for _, _, n in ev)
+          if total == 0:
+              print("SMOKE FAIL: 0 événement — le flux ne passe pas.")
+              sys.exit(1)
+          print(f"SMOKE PASS: {total} événements reçus.")
+          EOF

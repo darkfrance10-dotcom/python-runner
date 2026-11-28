@@ -1,0 +1,78 @@
+name: never-stop-v11
+
+# Chaîne never-stop pour PREDATOR v1.1 (research build), À CÔTÉ de la v1.
+# Même pattern que never-stop.yml (run 5 h 40, auto-relance, cron filet,
+# commit d'état), mais : code dans predator-v11/, état dans
+# state/predator-v11/, heartbeat séparé, PAS de Telegram (la v1.1 tourne
+# sans token : pas de conflit de polling avec @Ompredatorbot de la v1).
+# Flux : spot Binance Vision (public, pas de géo-bloc) — fstream/fapi
+# répondent HTTP 451 depuis les runners US, d'où BINANCE_*_URL + DEPTH_PATH.
+# Kill-switch : créer state/predator-v11/STOP -> plus aucune relance.
+on:
+  schedule:
+    - cron: "20 */6 * * *"  # filet de sécurité toutes les 6 h (décalé de la v1)
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Durée du run en minutes (test : 3, prod : 340)"
+        required: false
+        default: "340"
+
+concurrency:
+  group: never-stop-v11
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install deps
+        run: pip install -r predator-v11/requirements.txt
+
+      - name: Run host (superviseur v1.1)
+        env:
+          RUN_MINUTES: ${{ github.event.inputs.minutes || '340' }}
+          BOT_CMD: python3 -u predator_v11_runner.py
+          HOST_HEARTBEAT: state/predator-v11/host_heartbeat.json
+          TRADING_MODE: PAPER
+          LIVE_TRADING_ENABLED: "false"
+          INITIAL_CAPITAL: "1000"
+          SYMBOLS: BTCUSDT,ETHUSDT,SOLUSDT
+          BINANCE_WS_URL: wss://data-stream.binance.vision/stream
+          BINANCE_REST_URL: https://data-api.binance.vision
+          BINANCE_DEPTH_PATH: /api/v3/depth
+          DB_PATH: ${{ github.workspace }}/state/predator-v11/predator.db
+        run: python -u host.py
+
+      - name: Commit state back
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state/predator-v11/ || true
+          git diff --cached --quiet || git commit -m "never-stop-v11 state [skip ci]"
+          git pull --rebase origin main || true
+          git push || true
+
+      - name: Retrigger next run
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f state/predator-v11/STOP ]; then echo "STOP présent — pas de relance."; exit 0; fi
+          git pull --quiet origin main || true
+          if [ -f state/predator-v11/STOP ]; then echo "STOP présent — pas de relance."; exit 0; fi
+          gh workflow run never-stop-v11.yml --ref main
+          echo "Run suivant déclenché."

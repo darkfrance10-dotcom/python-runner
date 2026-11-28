@@ -16,7 +16,11 @@ import time
 from datetime import datetime, timezone
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-HEARTBEAT = os.path.join(BASE, "state", "host_heartbeat.json")
+# Chemin du heartbeat : surchargeable (la chaîne v1.1 écrit le sien dans
+# state/predator-v11/ pour ne pas écraser celui de la v1).
+HEARTBEAT = os.environ.get(
+    "HOST_HEARTBEAT", os.path.join(BASE, "state", "host_heartbeat.json")
+)
 RUN_MINUTES = min(int(os.environ.get("RUN_MINUTES", "340")), 345)
 BOT_CMD = os.environ.get("BOT_CMD", "python3 -u bot.py").split()
 STOP_AFTER = RUN_MINUTES * 60
