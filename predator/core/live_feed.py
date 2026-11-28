@@ -13,8 +13,10 @@ produces typed events (``data.types``). This module converts them, per symbol:
   feature; it never fabricates a book.
 - ``Funding`` / ``OpenInterest`` / ``Liquidation`` / ``Kline`` — NOT
   consumed by the v0/v1 core (book + trades only). They are counted in
-  ``ignored_by_kind`` so the gap is visible, not silent; wiring them into
-  features is Stage 3 work (see DEVELOPMENT_STATUS.md).
+  ``ignored_by_kind`` so the gap is visible, not silent. Stage 3 wired
+  them into features through a SEPARATE feed (``core/perps.py``,
+  ``PerpsFeed`` — perps state, not the Tick stream), so this module's
+  contract is unchanged: it still counts them here.
 
 Causality: a Tick for second ``s`` is emitted only once an event with
 ``ts >= s + 1`` has been seen (or ``flush`` is called), and emitted Ticks

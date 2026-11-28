@@ -70,13 +70,24 @@ class EWZ:
     same comparison agrees to ~1e-11.)
     """
 
-    def __init__(self, a=0.01):
+    def __init__(self, a=0.01, v0=None):
         self.a, self.m, self.v, self.n = a, 0.0, 1.0, 0
+        # v0: prior variance scale for the FIRST observation. Default
+        # (None) is scale-relative init (v = x^2 — the first value sets the
+        # scale). That is right when variation ~ level (flow, returns) but
+        # wrong when variation >> level: a funding rate levels at ~1e-4
+        # while varying by ~1e-3, so scale-relative init underestimates the
+        # variance 100x and the first ~100 z-scores explode to ±10-50
+        # (measured: it destroyed the very_short head in the Stage 3
+        # perps ablation, +0.22 -> -0.04). Pass v0 when the variation scale
+        # is known a priori (perps features in core/perps.py).
+        self.v0 = v0
 
     def z(self, x):
         self.n += 1
         if self.n == 1:
-            self.m, self.v = x, max(x * x, 1e-12)
+            self.m = x
+            self.v = self.v0 if self.v0 is not None else max(x * x, 1e-12)
             return 0.0
         d = x - self.m
         self.m += self.a * d
@@ -84,11 +95,12 @@ class EWZ:
         return d / math.sqrt(self.v + 1e-12) if self.n > 50 else 0.0
 
     def state_dict(self):
-        return {"a": self.a, "m": self.m, "v": self.v, "n": self.n}
+        return {"a": self.a, "m": self.m, "v": self.v, "n": self.n,
+                "v0": self.v0}
 
     @classmethod
     def from_state(cls, d):
-        obj = cls(a=d["a"])
+        obj = cls(a=d["a"], v0=d.get("v0"))
         obj.m, obj.v, obj.n = d["m"], d["v"], d["n"]
         return obj
 
@@ -104,11 +116,22 @@ class OnlineLogit:
     matured labels learned from (the warm-up clock).
     """
 
-    def __init__(self, k, lr=0.02, l2=1e-4, lr_warm=0.10, warmup_tau=300.0):
+    def __init__(self, k, lr=0.02, l2=1e-4, lr_warm=0.10, warmup_tau=300.0,
+                 fit_intercept=True):
         self.w, self.b = [0.0] * k, 0.0
         self.lr, self.l2 = lr, l2
         self.lr_warm, self.warmup_tau = lr_warm, warmup_tau
         self.n_updates = 0
+        # Stage 3: when False the intercept stays 0 and the model learns
+        # only the CONDITIONAL signal (features are z-scored, mean ~0, so
+        # b=0 means "neutral features -> p=0.5"). The base rate is then the
+        # Platt calibrator's job (it refits on a rolling window and tracks
+        # drift). A learned intercept memorizes the training window's base
+        # rate — harmless at h=30 where the base rate is stable (~0.51),
+        # fatal at h>=300 where the random-walk level trends and the base
+        # rate swings 0.1-0.6 across windows (measured: frozen h=300 bias
+        # -2.36 on a train base ~0.1 destroys OOS skill, -0.52 raw).
+        self.fit_intercept = fit_intercept
 
     def lr_eff(self):
         return self.lr + (self.lr_warm - self.lr) * math.exp(
@@ -122,18 +145,21 @@ class OnlineLogit:
         lr = self.lr_eff()
         g = self.p(x) - y
         self.w = [w - lr * (g * v + self.l2 * w) for w, v in zip(self.w, x)]
-        self.b -= lr * g
+        if self.fit_intercept:
+            self.b -= lr * g
         self.n_updates += 1
 
     def state_dict(self):
         return {"w": list(self.w), "b": self.b, "lr": self.lr,
                 "l2": self.l2, "lr_warm": self.lr_warm,
-                "warmup_tau": self.warmup_tau, "n_updates": self.n_updates}
+                "warmup_tau": self.warmup_tau, "n_updates": self.n_updates,
+                "fit_intercept": self.fit_intercept}
 
     @classmethod
     def from_state(cls, d):
         obj = cls(len(d["w"]), lr=d["lr"], l2=d["l2"],
-                  lr_warm=d["lr_warm"], warmup_tau=d["warmup_tau"])
+                  lr_warm=d["lr_warm"], warmup_tau=d["warmup_tau"],
+                  fit_intercept=d.get("fit_intercept", True))
         obj.w, obj.b = list(d["w"]), d["b"]
         obj.n_updates = d["n_updates"]
         return obj
@@ -202,28 +228,64 @@ class CusumFlow:
 
 class LPI:
     NF_BASE = 4
+    NF_PERPS = 4  # Stage 3: funding_z, oi_chg, liq_flow, divergence (core/perps.py)
 
     def __init__(self, horizon=30, window=10, learn=True, warmup_labels=500,
-                 use_hawkes=True, use_cusum=False):
+                 use_hawkes=True, use_cusum=False, use_perps=False,
+                 fit_intercept=True, lr=0.02, lr_warm=0.10, l2=1e-4,
+                 platt_intercept=True):
         self.h, self.win, self.learn = horizon, window, learn
         self.warmup_labels = warmup_labels
         self.use_hawkes, self.use_cusum = use_hawkes, use_cusum
+        self.use_perps = use_perps
+        self.fit_intercept = fit_intercept
         self.mids, self.flows = deque(maxlen=window + 1), deque(maxlen=window)
         self.zf, self.zr = EWZ(), EWZ()
         self.hawkes = HawkesFlow() if use_hawkes else None
         self.cusum = CusumFlow() if use_cusum else None
-        self.model = OnlineLogit(self.n_features)
-        self.cal = Platt()
+        self.model = OnlineLogit(self.n_features, lr=lr, l2=l2,
+                                 lr_warm=lr_warm, fit_intercept=fit_intercept)
+        self.cal = Platt(fit_intercept=platt_intercept)
         # pending: (ts, x, raw_p, mid) — raw_p stored at forecast time so the
         # calibrator trains on the raw output, never on its own output (F-04).
         self.pending = deque()
         self.resolved = deque(maxlen=5000)  # (raw_p, cal_p, y) at maturation
         self.n_learned = 0  # matured labels learned from (warm-up clock)
         self.hist_mid = {}
+        # Stage 3: last forecast inputs (for prediction evidence) and a drain
+        # of newly matured labels (raw, cal, y, ret_bps) for the calibration
+        # monitor / expected-move tracker. Draining is optional; if nobody
+        # drains, the deque is capped and old entries drop (diagnostics only).
+        self.last_x, self.last_raw, self.last_mid = None, None, None
+        self._newly = deque(maxlen=5000)
 
     @property
     def n_features(self):
-        return self.NF_BASE + (1 if self.use_hawkes else 0) + (1 if self.use_cusum else 0)
+        return (self.NF_BASE + (1 if self.use_hawkes else 0)
+                + (1 if self.use_cusum else 0)
+                + (self.NF_PERPS if self.use_perps else 0))
+
+    @property
+    def feature_names(self):
+        names = ["flow", "ret", "imb", "flow-ret"]
+        if self.use_hawkes:
+            names.append("hawkes")
+        if self.use_cusum:
+            names.append("cusum")
+        if self.use_perps:
+            names += ["funding_z", "oi_chg", "liq_flow", "divergence"]
+        return names
+
+    def drain_matured(self):
+        """Return newly matured labels since the last drain, oldest first.
+
+        Each entry is (raw_p, cal_p, y, ret_bps) where ret_bps is the
+        realized log-return over the horizon in basis points. Empty list
+        when nothing matured. The ``resolved`` deque is untouched.
+        """
+        out = list(self._newly)
+        self._newly.clear()
+        return out
 
     @property
     def warmed_up(self):
@@ -234,7 +296,7 @@ class LPI:
         """
         return self.n_learned >= self.warmup_labels
 
-    def features(self, t):
+    def features(self, t, perps_vec=None):
         bd = sum(q for _, q in t.bids)
         ad = sum(q for _, q in t.asks)
         self.mids.append(t.mid)
@@ -248,26 +310,51 @@ class LPI:
             x.append(self.hawkes.update(t.buy_vol, t.sell_vol))
         if self.cusum is not None:
             x.append(self.cusum.update(flow))
+        if self.use_perps:
+            # Perps features arrive precomputed (shared PerpsState, cached
+            # per tick so 4 heads do not advance the normalizers 4x).
+            # No perps data -> zeros: the head degrades to the base features
+            # and the caller reports perps as unavailable (never faked).
+            x += list(perps_vec) if perps_vec is not None else [0.0] * self.NF_PERPS
         return x
 
-    def step(self, t):
+    def step(self, t, perps_vec=None):
         """Returns the CALIBRATED p_up or None. Learns only from labels matured at t."""
         while self.pending and t.ts - self.pending[0][0] >= self.h:
             _, x0, raw0, m0 = self.pending.popleft()
             y = 1.0 if t.mid > m0 else 0.0
+            ret_bps = math.log(t.mid / m0) * 1e4
             if self.learn:
+                was_warm = self.warmed_up
                 self.model.update(x0, y)
                 self.n_learned += 1
                 # Calibrator trains on the RAW output stored at forecast time.
                 # Frozen (learn=False) means frozen everywhere: the calibrator
                 # must not keep adapting on test labels, or the OOS score is
                 # online adaptation, not out-of-sample performance.
-                self.cal.add_raw(raw0, y)
-            self.resolved.append((raw0, self.cal.apply(raw0), y))
-        x = self.features(t)
+                # Stage 3: the calibrator is fed ONLY after warm-up, and the
+                # buffer is cleared at the warm-up crossing. Pre-warmup
+                # outputs come from the (near-)untrained model — a different
+                # model vintage — and a Platt map fit on them is stale for
+                # the converged model (measured at h=300: train-fitted
+                # (a=0.44, b=0.53) vs test-refit (a=0.97, b=0.00); the stale
+                # map turned test skill_cal -0.08 while skill_raw was +0.03).
+                if self.warmed_up:
+                    if not was_warm:
+                        self.cal.buf.clear()
+                        self.cal.n_raw = 0
+                    self.cal.add_raw(raw0, y)
+            # NOTE: cal_p is apply() AFTER any refit, exactly as in Stage 2
+            # (keeps Stage 2 ablation numbers comparable); the calibrator
+            # still trains only on the stored RAW output.
+            cal0 = self.cal.apply(raw0)
+            self.resolved.append((raw0, cal0, y))
+            self._newly.append((raw0, cal0, y, ret_bps))
+        x = self.features(t, perps_vec)
         if x is None:
             return None
         raw = self.model.p(x)
+        self.last_x, self.last_raw, self.last_mid = x, raw, t.mid
         self.pending.append((t.ts, x, raw, t.mid))
         return self.cal.apply(raw)
 
@@ -297,6 +384,8 @@ class LPI:
         return {"version": 1, "horizon": self.h, "window": self.win,
                 "warmup_labels": self.warmup_labels,
                 "use_hawkes": self.use_hawkes, "use_cusum": self.use_cusum,
+                "use_perps": self.use_perps,
+                "fit_intercept": self.fit_intercept,
                 "n_learned": self.n_learned,
                 "mids": list(self.mids), "flows": list(self.flows),
                 "model": self.model.state_dict(),
@@ -309,7 +398,9 @@ class LPI:
     def from_state(cls, d):
         obj = cls(horizon=d["horizon"], window=d["window"], learn=True,
                   warmup_labels=d["warmup_labels"],
-                  use_hawkes=d["use_hawkes"], use_cusum=d["use_cusum"])
+                  use_hawkes=d["use_hawkes"], use_cusum=d["use_cusum"],
+                  use_perps=d.get("use_perps", False),
+                  fit_intercept=d.get("fit_intercept", True))
         obj.n_learned = d["n_learned"]
         obj.mids = deque(d.get("mids", []), maxlen=obj.win + 1)
         obj.flows = deque(d.get("flows", []), maxlen=obj.win)

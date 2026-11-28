@@ -22,7 +22,9 @@ lost, bounded by ``horizon`` ticks) and the ``resolved`` evaluation deque
 import json
 import logging
 
+from .horizons import MultiHorizonLPI
 from .lpi import LPI
+from .regime import RegimeEngine
 
 log = logging.getLogger("predator.core.persistence")
 
@@ -31,6 +33,14 @@ STATE_VERSION = 1
 
 def state_name(name):
     return f"core_lpi_{name}"
+
+
+def mh_state_name(name):
+    return f"core_mh_{name}"
+
+
+def regime_state_name(name):
+    return f"core_regime_{name}"
 
 
 def save_lpi(store, name, lpi, run_id=""):
@@ -64,3 +74,51 @@ def load_lpi(store, name, **overrides):
     for k, v in overrides.items():
         setattr(lpi, k, v)
     return lpi
+
+
+def save_multi_horizon(store, name, mh, run_id=""):
+    """Save a MultiHorizonLPI (all heads + monitors + perps state)."""
+    store.save_state(mh_state_name(name), STATE_VERSION,
+                     json.dumps(mh.state_dict()), run_id)
+
+
+def load_multi_horizon(store, name):
+    """Load a MultiHorizonLPI or None (missing/corrupt/version mismatch)."""
+    rec = store.load_state(mh_state_name(name), expected_version=STATE_VERSION)
+    if rec is None:
+        return None
+    try:
+        d = rec.payload_json()
+        if d.get("version") != STATE_VERSION:
+            log.warning("core_mh %r: stored version %s, expected %s; ignoring",
+                        name, d.get("version"), STATE_VERSION)
+            return None
+        return MultiHorizonLPI.from_state(d)
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
+        log.warning("core_mh %r: stored payload unusable (%s); starting fresh",
+                    name, e)
+        return None
+
+
+def save_regime(store, name, engine, run_id=""):
+    """Save a RegimeEngine (HMM params + normalizer + vol fallback state)."""
+    store.save_state(regime_state_name(name), STATE_VERSION,
+                     json.dumps(engine.state_dict()), run_id)
+
+
+def load_regime(store, name):
+    """Load a RegimeEngine or None (missing/corrupt/version mismatch)."""
+    rec = store.load_state(regime_state_name(name), expected_version=STATE_VERSION)
+    if rec is None:
+        return None
+    try:
+        d = rec.payload_json()
+        if d.get("version") != STATE_VERSION:
+            log.warning("core_regime %r: stored version %s, expected %s; ignoring",
+                        name, d.get("version"), STATE_VERSION)
+            return None
+        return RegimeEngine.from_state(d)
+    except (ValueError, TypeError, KeyError, AttributeError) as e:
+        log.warning("core_regime %r: stored payload unusable (%s); starting fresh",
+                    name, e)
+        return None

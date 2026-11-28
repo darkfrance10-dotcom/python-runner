@@ -470,3 +470,258 @@ from the repo root (252.82 s) and 68 passed from inside `predator/`
 (317.45 s)** — audit venv, 28 Nov 2026. Breakdown: test_core 15 +
 test_data_layer 21 + test_engine 10 + test_claude_core 7 +
 test_lpi_stage2 15 = 68.
+
+## 9. Stage 3 — Prediction engine (Part 7) (28 Nov 2026)
+
+All numbers below are SYNTHETIC (no real recorded data exists yet — the
+first recording run is Stage 8; every keep must be re-confirmed on real
+data in Stage 10). Canonical protocol: `python -m core.ablation3
+--n 20000` from inside `predator/` — train on seed 1, freeze, test on
+seed 2, control on seed 3 with signal = 0 (planted edge OFF). Canonical
+run 3 is the final measurement (run 1 was invalidated by the EWZ bug
+below; run 2 measured the same broken perps config — the EWZ fix did
+not change the +perps numbers, which is itself evidence the collapse
+was collinearity, not the normalizer — see §9.4).
+
+### 9.1 Multi-horizon evidence (SYNTHETIC, n=20000, train seed 1 / test seed 2)
+
+Base heads (5 features: flow, ret, imb, flow-ret, hawkes):
+
+| horizon | test n | base_rate | skill_raw | skill_cal | control skill_cal | monitor |
+|---|---|---|---|---|---|---|
+| very_short (30) | 5000 | 0.484 | +0.2652 | +0.2707 | -0.2223 | live |
+| short (300) | 5000 | 0.462 | +0.0312 | +0.0267 | +0.0020 | live |
+| intraday (900) | 5000 | 0.296 | -0.2139 | -0.2035 | -0.1547 | observe_only |
+| multi_hour (3600) | 5000 | 0.574 | -0.0169 | -0.0462 | -3.5042 | live* |
+
+\* multi_hour's monitor status is "live" (never demoted) but its
+predictions are still observe-only: the trust gate requires n_eff ≥ 20
+and its window holds only n=5000 labels at h=3600, so n_eff = 1.4.
+Live-by-default was the bug; the gate is what makes it safe.
+
+Control readings: very_short control -0.2223 and intraday -0.1547 are
+the correct no-leakage signature (no signal → negative skill). The
+multi_hour control -3.5042 is NOT a leak — the control window's label
+base rate is 0.915 (measured directly: a trending window with almost no
+down labels), so predicting ~0.5 against a 0.915 base rate gives Brier
+~0.25 vs a base-rate baseline of ~0.078, i.e. skill ≈ -3.5
+mechanically. The model invents no edge; it is punished for predicting
+near 0.5 in a one-sided window. (short control +0.0020 is ~zero, as
+expected.)
+
+### 9.2 The Stage 2 online logit does NOT transfer to long horizons unchanged
+
+Three separate failures, each measured, each fixed by configuration
+(the standalone LPI keeps the Stage 2 defaults — §8.4 stands as
+measured; the tuned values live only in `MultiHorizonLPI._head_kwargs`):
+
+1. **Learning rate too hot.** At h=300, lr 0.02 → frozen OOS
+   skill_raw -0.52, while batch logistic regression on the same
+   (feature, label) pairs scores +0.032. At lr 0.001–0.002 the online
+   logit matches batch (+0.030…+0.038). Mechanism: the per-label
+   signal is ~3x weaker at h=300 (feature/label corr flow +0.164,
+   hawkes +0.223, vs +0.428 / +0.482 at h=30), so the same step size
+   overshoots. Fix: flat lr 0.002 for h ≥ 300.
+2. **Learned intercept memorizes the train window's trend.** Frozen
+   h=300 bias -2.36 (train base rate ~0.1) destroys OOS skill.
+   Fix: `fit_intercept=False` for h ≥ 300. (h=30 actually improves
+   with fit_intercept=False too — +0.18 → +0.26 raw — but the Stage 2
+   defaults were kept for the standalone LPI; the MH very_short head
+   uses the flat-LR retune instead, see §9.3.)
+3. **Full Platt intercept is harmful at long horizons.** The label
+   base rate drifts inside the 3000-label calibration window.
+   Measured h=300: train-fitted Platt (a=0.44, b=0.53) vs test-refit
+   (a=0.97, b=0.00); the stale intercept turned test skill_cal -0.08
+   while skill_raw was +0.03. Fix: slope-only Platt
+   (`platt_intercept=False`) for h ≥ 300, and the calibrator is fed
+   ONLY after warm-up with its buffer cleared at the warm-up crossing
+   (pre-warmup outputs come from the untrained model and poison the
+   fit). Stage 2 h=30 numbers are unchanged by the gating (test
+   skill_cal +0.2218 vs +0.2219 before).
+
+**h=900 / h=3600 have no usable edge on this synthetic.** Batch LR:
+h=900 train +0.011, test -0.029; the online h=900 weights stay ≈ 0
+and test_raw -0.21 is driven purely by base-rate mismatch (predicting
+~0.5 when the test window base rate is 0.296 gives skill ≈ -0.20
+mechanically). Cause: the pressure process mean-reverts (~23-tick
+half-life) while the label integrates 900+ ticks of noise. The heads
+exist, are monitored, and stay observe-only — this is a property of
+the synthetic generator, not proof that real long-horizon edges do
+not exist. Stage 10 re-test on real data.
+
+### 9.3 Very-short head retune (measured, not assumed)
+
+The Stage 2 LR schedule (0.10 warm → 0.02) is too hot even at h=30.
+Same frozen protocol, h=30, n=20000:
+
+| config | test_raw | test_cal |
+|---|---|---|
+| Stage 2 schedule (lr 0.10→0.02, L2 1e-4) | +0.1783 | +0.2218 |
+| flat lr 0.005, L2 0.01 | +0.2652 | +0.2707 |
+
+The MH very_short head therefore uses flat lr 0.005, L2 0.01
+(`_head_kwargs`). The improvement is from the LR/L2, not the
+intercept (fit_intercept=False at the same LR/L2 gives +0.2675 —
+indistinguishable). The standalone LPI keeps Stage 2 defaults.
+
+### 9.4 Perps features — REJECTED (default OFF)
+
+Four z-scored features (`core/perps.py`, OKX is the perps source):
+funding_z, oi_chg (log OI change), liq_flow (signed liquidation
+notional/s; long liq = forced selling, negative), divergence (OKX mark
+vs spot mid in bps). Hypotheses stated in code. Canonical run 3,
+calibrated OOS skill, base vs +perps:
+
+| horizon | base skill_cal | +perps skill_cal | delta |
+|---|---|---|---|
+| very_short | +0.2707 | +0.2030 | -0.068 |
+| short | +0.0267 | -0.1033 | -0.130 |
+| intraday | -0.2035 | -0.1947 | +0.009 (both deeply negative) |
+| multi_hour | -0.0462 | -0.0411 | +0.005 (both negative) |
+
+Pre-set keep rule (same as Stage 2): keep only if OOS calibrated
+skill beats base by > 0.01 on at least one horizon WITHOUT being worse
+by > 0.01 on any other. The perps features fail it decisively — they
+lose -0.068 and -0.130 where the base head has an edge. **Decision:
+REJECT, default OFF (`use_perps=False`); code kept for a Stage 10
+re-test on real data, exactly like Stage 2's CUSUM.**
+
+The rejection is NOT "the features are noise" — that is the finding
+worth recording. The features are genuinely predictive: every one
+correlates |0.34|–|0.49| with the h=30 label (funding_z +0.496,
+oi_chg +0.336, liq_flow +0.432, divergence -0.488 — comparable to or
+stronger than the base features), and batch logistic regression on the
+same pairs gains +0.07 (test skill +0.226 → +0.297). The failure is
+the ONLINE learner: the four perps features are highly intercorrelated
+(funding/divergence -0.93, funding/liq +0.81), and online SGD on 9
+collinear features cannot reach the batch optimum in 20000 labels —
+even retuned for collinearity (flat lr 0.005, L2 0.01) it plateaus at
++0.21 while the 5-feature base head reaches +0.27, and at h=300 it
+stays at -0.103 with L2 0.01. Stage 10 open item: a collinearity-
+capable online learner (weight averaging / decorrelation / periodic
+batch refit) — or batch-refit heads — before perps features can ship.
+
+Two bugs found by the ablation and fixed (both real, both in the
+record because they changed numbers):
+- **EWZ scale-relative init (v0 bug).** `EWZ` initialized its
+  variance from the level's scale; when variation >> level (funding
+  levels ~1e-4, varies by ~1e-3) it underestimated variance ~100x and
+  early z-scores exploded to ±10–50, destroying the very_short head
+  (+0.22 → -0.04 in canonical run 1). Fixed with prior variance
+  scales (`EWZ(v0=...)`: funding 1e-6, OI 4e-8, liq 900, div 64) +
+  clipping to [-5, 5]. Note the correction: the fix did NOT change
+  the +perps canonical numbers (run 2 = run 1 to 4 decimals), which
+  proves the collapse was collinearity, not the normalizer — the
+  early-window explosion washes out over 20000 training labels.
+- **Liquidation buckets not persisted.** Round-trip test caught it:
+  0.478 vs 0.485 on the first continuation tick. Fixed by persisting
+  buckets pruned to the last 3600 s.
+
+### 9.5 Calibration monitoring (numbers)
+
+`CalibrationMonitor` per head: rolling Brier vs base-rate baseline,
+10 reliability buckets, paired t-stat with overlap-adjusted effective
+n (n/horizon — the v1 gate arithmetic), skill tracked per regime.
+Window scales with horizon (max(1000, 30×horizon) labels — judging a
+1 h head needs ~30 independent labels = 108k ticks; the honest
+timescale). Demotion at skill < -0.02 with n_eff ≥ 20; re-promotion
+at skill > +0.02 (hysteresis — with +0.005 the head flapped
+demote/re-promote every few hundred labels: skill swung -0.18 →
++0.16 between 100-label checks) AND a 500-label cooldown between
+transitions. Every transition is logged + recorded in `events` (never
+silent). Canonical run 3 logged 40 transitions across 8 head-phases
+(4 heads × base/+perps × train+test). `trusted()` (skill > 0.005,
+paired t ≥ 2, n_eff ≥ 20) is required for a prediction to be
+tradeable — without it the multi_hour head was "live" with skill_cal
+-0.047 in the first canonical run. `holm_trusted()` applies
+Holm-Bonferroni across heads (audit F-10). Monitor verdicts are
+cached (recomputed at most every 100 labels — the scan is O(window));
+the cache is persisted, because a reloaded monitor recomputing
+immediately while the saved one served its cached value made the
+round-trip test fail on prediction STATUS (p_up matched exactly) —
+fixed by persisting the trust cache.
+
+### 9.6 HMM regime + forced-flow priors (deferred items closed)
+
+**HMM — SHIPPED, v1 file untouched.** `RegimeEngine`
+(`core/regime.py`) wraps the v1 `GaussianHMM`
+(`intelligence/regime_detection.py`, UNTOUCHED on this branch).
+Non-blocking refit: fits run in a single background thread on a
+snapshot copy; `update()` only appends + polls `future.done()`.
+Measured: worst update latency < 0.5 s during a 2000×3 / 40-iter
+refit (v1 blocked 0.83 s). Scheduled refits every `refit_every` new
+vectors (v1 froze forever after the first fit). Params + normalizer +
+filter state (alpha — without it a reload diverges) persist via the
+state store (`core_regime_<name>`, proven by round-trip test).
+Fallback: fit/step failures fall back to a documented
+volatility-transition detector (`VolTransitionDetector`, log-vol vs
+its EWMA; QUIET z < -0.5, ACTIVE z < 1.0, else STRESSED) and the
+fallback is recorded in `mode` (never silent). Regime feeds the
+prediction engine as context: carried into each prediction's
+supporting evidence + invalidating conditions, and the monitor tracks
+skill per regime. Volatility is proxied by |1-tick log mid move|
+(the v1 HMM used per-second traded volume, which the core Tick lacks)
+— stated proxy, recorded here.
+
+**Forced flow (F-05) — CLOSED, v1 hand-set priors REJECTED.**
+SYNTHETIC, n=8000, test seed 2, three scenarios
+(`core/forced_flow.py`: `synthetic_forced_stream`, cascade /
+exhaustion / none):
+
+| scenario | v1 ForcedFlowModel skill | conf | tradeable alone? | learned PerpsPrior OOS skill_cal |
+|---|---|---|---|---|
+| cascade | -0.1688 | 0.3 | No (gate 0.40) | +0.0106 |
+| exhaustion | -0.2849 | 0.3 | No | +0.0069 |
+| none | -0.3399 | 0.3 | No | -0.0001 |
+
+The v1 model scores NEGATIVE Brier skill on EVERY scenario,
+including the cascade scenario aligned with its own priors, and its
+constant 0.3 confidence can never clear the 0.40 trade gate — it is
+not shippable as a standalone trigger. Replaced by `PerpsPrior`: an
+online logit on the same inputs (perps + flow context) plus two
+interaction features encoding the mechanism (burst × selling /
+burst × buying — a plain linear model cannot express an AND: batch
+LR gained only +0.011 of a +0.056 Bayes edge without them), weights
+learned from matured labels, flat lr 0.005 (lr 0.02 overshoots the
+sparse signal). OOS skill_cal: cascade +0.0106 (clears the 0.01
+bar), exhaustion +0.0069 (below the bar), none -0.0001 (no edge
+invented). Shipped as a context signal, NOT a standalone trigger.
+Note the calibration: the first version used a weaker edge
+(0.70/0.45, threshold 2.5) whose Bayes skill was only +0.012 — too
+weak to discriminate the models; the scenario was strengthened to
+(0.85/0.40, threshold 2.0, Bayes +0.03…+0.06) so the test can
+actually separate them.
+
+### 9.7 Rejected / deferred (not silently dropped)
+
+- **Perps features** — rejected (see §9.4); code kept, Stage 10
+  re-test with a collinearity-capable learner + real data.
+- **Intraday / multi-hour heads** — no edge on synthetic; exist,
+  monitored, observe-only until real data says otherwise (Stage 10).
+- **v1 `ForcedFlowModel` hand-set priors** — rejected as a standalone
+  trigger (§9.6); replaced by the learned `PerpsPrior` context signal.
+- **`run_core_paper.py` / `run_recorded`** still run the single-horizon
+  LPI; wiring the multi-horizon engine + regime into the paper runtime
+  is Stage 8 work (the engine is the library; the runtime integration
+  is a later stage).
+- **Monitor noise** — rolling skill on overlapping labels is noisy by
+  construction; cooldown + hysteresis tame the flapping, but a longer
+  window or a proper sequential test is Stage 10 work.
+
+### 9.8 Stage 3 test evidence
+
+New tests: `predator/tests/test_prediction_stage3.py` (19 tests:
+per-horizon label maturity / no-lookahead, warm-up gate per horizon,
+prediction object completeness, disagreement spread, per-horizon
+calibration (raw-only, incl. the h=300 weak-signal case), monitor
+demotion + re-promotion + effective-n gating + Holm, multi-horizon +
+regime persistence round-trips (exact predictions — which caught two
+real persistence gaps: liquidation buckets, trust cache), HMM
+non-blocking refit (timing-asserted) + fallback, forced-flow decision
+evidence, perps feed on canned events + perps OOS harness, EWZ v0,
+perps-feature plumbing). **Full suite: 87 passed from the repo root
+(283.78 s) and 87 passed from inside `predator/` (100.85 s)** —
+`/tmp/pred-stage3-venv` (pytest 9.2.0, numpy 2.5.5), 28 Nov 2026.
+Breakdown: test_core 15 + test_data_layer 21 + test_engine 10 +
+test_claude_core 7 + test_lpi_stage2 15 + test_prediction_stage3 19
+= 87. No Stage 2 regressions.

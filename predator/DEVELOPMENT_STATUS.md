@@ -247,11 +247,182 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
   time grew from ~74 s: the n=20000 ablation test is the main addition;
   wall time is VM-throttle-inflated on this 1.5-CPU box.)
 
+## Stage 3 — Prediction engine (Part 7) — DONE (28 Nov 2026)
+
+### 3a. Multi-horizon forecasting — DONE
+- `predator/core/horizons.py`: `MultiHorizonLPI` — one online-logit head
+  per horizon per symbol (30 / 300 / 900 / 3600 ticks), sharing the LPI v1
+  feature layer (+ Hawkes, kept by Stage 2) and, when enabled, the perps
+  layer. Each head trains ONLY on labels matured at ITS horizon (one
+  pending queue per head — the Stage 2 no-lookahead discipline).
+- `Prediction` carries all Part 7 fields: direction, calibrated p_up
+  (rounded to 3 decimals — no false precision), confidence interval
+  (normal approx on the OVERLAP-ADJUSTED effective n — honest width),
+  expected move (signed (2p-1) × EWMA of realized |move| at that horizon),
+  horizon, invalidating conditions, supporting evidence (top-3 |w·x|
+  contributions with weights + regime), model disagreement (max-min p_up
+  across heads this tick), uncertainty (CI half-width).
+- Graceful degradation: unwarmed heads and demoted/untrusted heads are
+  observe-only; `tradeable(pred)` is the single gate (warmed + live +
+  monitor-trusted). Default is UNTRUSTED until proven (a long horizon
+  cannot be judged yet — see 3b).
+- Per-horizon head configuration (MEASURED, not assumed — see AUDIT.md
+  §9): very_short uses a FLAT low LR (0.005) with L2 0.01 — the Stage 2
+  schedule (0.10 warm → 0.02) is too hot even at h=30 (measured OOS
+  calibrated skill +0.222 with the Stage 2 schedule vs +0.271 with flat
+  0.005 + L2 0.01; the standalone LPI keeps the Stage 2 defaults so
+  AUDIT.md §8.4 stands as measured — the tuned values live only in this
+  engine's per-head configuration); longer horizons use the weak-signal
+  config (flat lr 0.002, L2 0.01, no learned intercept, slope-only
+  Platt). The Stage 2 online logit does NOT transfer to long horizons
+  unchanged: at lr 0.02 the h=300 OOS skill_raw is -0.52 (batch LR:
+  +0.03); a frozen bias memorized from the train window's trend (-2.36)
+  destroys OOS skill; a full Platt intercept fit on drifting base rates
+  turns skill_cal -0.08 while skill_raw is +0.03.
+
+### 3b. Calibration + monitoring — DONE
+- `predator/core/monitoring.py`: `CalibrationMonitor` per head — rolling
+  Brier vs naive base-rate baseline, Brier skill, reliability buckets
+  (10 bins), paired t-stat with overlap-adjusted effective n (v1 gate
+  arithmetic), skill tracked per regime (regime-conditional calibration).
+  Window scales with horizon (30×horizon labels — judging a 1 h head
+  needs ~30 independent labels = 108k ticks of data; that is the honest
+  timescale, not a bug).
+- Automatic demotion to observe-only when rolling skill < -0.02 with
+  n_eff ≥ 20; re-promotion needs skill > +0.02 (hysteresis) AND a
+  500-label cooldown between transitions (without it the head flaps on
+  overlapping labels — skill swung -0.18 → +0.16 between 100-label checks
+  in the canonical run). Every transition is logged + recorded in
+  `events` (never silent). `holm_trusted` applies Holm-Bonferroni across
+  heads (audit F-10 — four horizons are four chances to pass a gate).
+- Calibrator discipline extended (Stage 2 Platt, `core/calibration.py`):
+  (1) the calibrator is fed ONLY after warm-up and its buffer is cleared
+  at the warm-up crossing — pre-warmup outputs come from the untrained
+  model and poison the fit (measured h=300: train-fitted (a=0.44, b=0.53)
+  vs test-refit (a=0.97, b=0.00)); (2) slope-only Platt
+  (`fit_intercept=False`) for long-horizon heads — the intercept absorbs
+  the drifting base rate. Stage 2 h=30 numbers are unchanged by (1)
+  (test skill_cal +0.2218 vs +0.2219 before).
+- Trust gate: a head is tradeable only when warmed + not demoted +
+  `trusted()` (rolling skill > 0.005, paired t ≥ 2, n_eff ≥ 20). Without
+  it the multi_hour head was "live" with skill_cal -0.047 in the first
+  canonical run — live by default is wrong.
+- Persistence: all heads' weights + calibration params + monitors + perps
+  state persist via the state store (`core_mh_<name>`) and reload
+  identically — proven by the round-trip test (which caught a real gap:
+  the perps liquidation buckets were not persisted, 0.478 vs 0.485 on the
+  first continuation tick — fixed by persisting buckets pruned to 3600 s).
+
+### 3c. HMM regime + forced-flow priors — DONE
+- `predator/core/regime.py`: `RegimeEngine` wraps the v1 GaussianHMM
+  (`intelligence/regime_detection.py` UNTOUCHED on this branch). Non-
+  blocking refit: fits run in a single background thread on a snapshot
+  copy; `update()` only appends + polls `future.done()` — measured: worst
+  update latency < 0.5 s during a 2000×3 / 40-iter refit (v1 blocked
+  0.83 s). Scheduled refits every `refit_every` new vectors (v1 froze
+  forever after the first fit). Params + normalizer + filter state
+  (alpha — without it a reload diverges) persist via the state store
+  (`core_regime_<name>`, proven by round-trip test).
+- Fallback: fit/step failures fall back to a documented
+  volatility-transition detector (`VolTransitionDetector`, log-vol vs its
+  EWMA, thresholds QUIET z<-0.5 / ACTIVE z<1.0 / STRESSED else) and the
+  fallback is recorded in `mode` (never silent). Regime feeds the
+  prediction engine as context: carried into each prediction's evidence +
+  invalidation conditions, and the monitor tracks skill per regime.
+- Forced flow (F-05, closed with numbers — SYNTHETIC, see AUDIT.md §9):
+  the v1 `ForcedFlowModel` scores NEGATIVE Brier skill on EVERY scenario
+  (-0.17 cascade / -0.28 exhaustion / -0.34 none), including the cascade
+  scenario aligned with its own priors, and its constant 0.3 confidence
+  can never clear the 0.40 trade gate → **REJECTED as a standalone
+  trigger**. Replaced by `PerpsPrior` (`core/forced_flow.py`): an online
+  logit on the same inputs (perps + flow context) plus two interaction
+  features encoding the mechanism (burst × selling / burst × buying —
+  a plain linear model cannot express an AND: batch LR +0.011 of a +0.056
+  Bayes edge without them), weights learned from matured labels, flat
+  lr 0.005. OOS skill_cal: cascade +0.0106 (clears the 0.01 bar),
+  exhaustion +0.0069 (below the bar), none -0.0001 (no edge invented).
+  Shipped as a context signal, NOT a standalone trigger.
+
+### 3d. Features from perps data — DONE (decision: see AUDIT.md §9)
+- `predator/core/perps.py`: `PerpsState` + `PerpsFeed` — Funding /
+  OpenInterest / Liquidation / MarkPrice / BookUpdate (canned typed
+  events in tests; OKX is the perps source, Stage 1 adapters) into four
+  z-scored features [funding_z, oi_chg, liq_flow, divergence] with stated
+  hypotheses. Two bugs found by the ablation and fixed: (1) EWZ
+  scale-relative init underestimates the variance 100× when variation >>
+  level (funding levels at 1e-4, varies by 1e-3) — early z-scores exploded
+  to ±10-50 and destroyed the very_short head (+0.22 → -0.04); fixed with
+  prior variance scales (`EWZ(v0=...)`) + clipping to [-5, 5];
+  (2) liquidation buckets not persisted (see 3b).
+- `synthetic_with_perps` (`core/replay.py`): the same hidden pressure
+  process drives the perps observables, so the features are predictive
+  (control `perps_signal=0` makes them pure noise).
+- Keep/reject (canonical run 3, SYNTHETIC, n=20000, train seed 1 / test
+  seed 2, base vs +perps calibrated OOS skill): **REJECTED, default OFF**
+  — the perps features LOSE calibrated skill at every horizon where the
+  base head has any edge: very_short +0.2030 vs base +0.2707 (-0.068),
+  short -0.1033 vs +0.0267 (-0.130); intraday -0.1947 vs -0.2035 (both
+  deeply negative) and multi_hour -0.0411 vs -0.0462 (both negative).
+  The features themselves are genuinely predictive — batch logistic
+  regression on the same pairs gains +0.07 (test skill +0.226 → +0.297)
+  and every feature correlates |0.34|–|0.49| with the h=30 label — but
+  they are also highly intercorrelated (funding/divergence -0.93,
+  funding/liq +0.81) and the ONLINE learner cannot exploit 9 collinear
+  features: even with the learner retuned for collinearity (flat
+  lr 0.005, L2 0.01) it plateaus at +0.21 while the 5-feature base head
+  reaches +0.27, and at h=300 the perps head stays at -0.103 with L2
+  0.01. Code kept (`core/perps.py`, `use_perps=False` default) for a
+  Stage 10 re-test on real data, exactly like Stage 2's CUSUM. Stage 10
+  open item: an online learner that handles collinear features (weight
+  averaging / decorrelation / periodic batch refit) — or batch-refit
+  heads — before the perps features can ship.
+
+### 3e. Tests — DONE
+- New `predator/tests/test_prediction_stage3.py`: 19 tests — per-horizon
+  label maturity / no-lookahead, warm-up gate per horizon, prediction
+  object completeness, disagreement spread, per-horizon calibration
+  (raw-only, incl. the h=300 weak-signal case), monitor demotion +
+  re-promotion + effective-n gating + Holm, multi-horizon + regime
+  persistence round-trips (exact predictions), HMM non-blocking refit
+  (timing-asserted) + fallback, forced-flow decision evidence,
+  perps-feed on canned events + perps OOS harness, EWZ v0, perps-feature
+  plumbing. All 19 pass.
+- Full suite: **87 passed, 0 failed** from the repo root
+  (`/tmp/pred-stage3-venv/bin/python -m pytest predator/tests/`,
+  283.78 s) AND **87 passed, 0 failed** from inside `predator/`
+  (`python -m pytest tests/`, 100.85 s) — 68 Stage 1–2 tests + 19 new
+  Stage 3 tests. No Stage 2 regressions (the round-trip test caught a
+  second real persistence gap after the LR retune — the monitor's cached
+  trust verdict was not persisted, so a reloaded engine's prediction
+  STATUS diverged on the first continuation tick; fixed by persisting
+  the trust cache).
+
+### Stage 3 — what remains / deferred
+- The intraday (900) and multi-hour (3600) heads found NO usable edge on
+  synthetic data (see AUDIT.md §9) — they exist, are monitored, and stay
+  observe-only until real data says otherwise (Stage 10 re-test). This is
+  a property of the synthetic generator (the pressure process mean-reverts
+  with a ~23-tick half-life while the label integrates 900+ ticks of
+  noise), not proof that real long-horizon edges do not exist.
+- The monitor's rolling skill on overlapping labels is noisy by
+  construction; the cooldown + hysteresis tame the flapping but a longer
+  window or a proper sequential test is Stage 10 work.
+- Perps features REJECTED (see 3d) — the online learner cannot exploit
+  9 collinear features; Stage 10 re-test needs a collinearity-capable
+  learner (averaging / decorrelation / batch refit) and real data.
+- Real-data confirmation of every Stage 3 keep (Hawkes re-confirmation
+  from Stage 2, PerpsPrior) is Stage 10 work — no real recorded data
+  exists yet.
+- `run_core_paper.py` / `run_recorded` still run the single-horizon LPI;
+  wiring the multi-horizon engine + regime into the paper runtime is
+  Stage 8 work (the engine is the library; the runtime integration is a
+  later stage).
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
 2. **LPI engine (Part 3)** — DONE (28 Nov 2026, see above — Claude core integrated + warm-up, calibration, persistence, live-feed wiring, 2 experimental models with OOS evidence; HMM / forced-flow / multi-horizon deferred to Stage 3).
-3. **Prediction engine (Part 7)** — multi-horizon probabilistic forecasts + calibration monitoring.
+3. **Prediction engine (Part 7)** — DONE (28 Nov 2026, see above — multi-horizon LPI, calibration monitoring, HMM regime, forced-flow replaced by a learned prior, perps features rejected on OOS evidence).
 4. **Agents (Part 4)** — RADAR, HUNTER, FLOW, LIQUIDITY, QUANT, MACRO, MEMORY, PREDICTOR, EXECUTION, ARBITER, SURVIVOR (quant modules, async, structured messages).
 5. **Opportunity discovery + evaluation (Part 5)** — detection layer + evaluation layer (prob, expectancy, excursions, costs, uncertainty).
 6. **ARBITER + SURVIVOR (Part 8)** — BUY/SELL/WAIT/REJECT; SURVIVOR veto absolute, never bypassed.

@@ -32,13 +32,25 @@ def _sigmoid(x):
 
 
 class Platt:
-    """Platt scaling trained on raw outputs only, with held-out acceptance."""
+    """Platt scaling trained on raw outputs only, with held-out acceptance.
 
-    def __init__(self, min_samples=300, refit_every=100):
+    ``fit_intercept=False`` fits the slope ``a`` only (``b`` stays 0).
+    The intercept absorbs the label base rate — safe when the base rate is
+    stable (h=30: it adds ~+0.04 OOS skill), harmful when the base rate
+    drifts inside the calibration window (h>=300 on a random-walk level:
+    measured train-fitted (a=0.44, b=0.53) vs test-refit (a=0.97, b=0.00);
+    the stale intercept turned test skill_cal -0.08 while skill_raw was
+    +0.03). With a weak signal the cost of IGNORING the base rate is
+    (Δbase)² ≈ 0.003 in Brier, while a stale intercept costs ~0.03 — so
+    long-horizon heads use slope-only calibration.
+    """
+
+    def __init__(self, min_samples=300, refit_every=100, fit_intercept=True):
         self.a, self.b, self.version = 1.0, 0.0, 0
         # (logit(raw_p), y, version_when_added) — capped; raw only, by construction.
         self.buf = deque(maxlen=3000)
         self.min_samples, self.refit_every = min_samples, refit_every
+        self.fit_intercept = fit_intercept
         self.n_raw = 0  # number of raw outputs ever added (audit counter)
 
     def apply(self, p):
@@ -80,7 +92,8 @@ class Platt:
         for _ in range(300):
             p = 1 / (1 + np.exp(-(a * z[:cut] + b)))
             a -= 0.05 * (((p - y[:cut]) * z[:cut]).mean() + 1e-3 * (a - 1))
-            b -= 0.05 * (p - y[:cut]).mean()
+            if self.fit_intercept:
+                b -= 0.05 * (p - y[:cut]).mean()
         if self._ll(a, b, z[cut:], y[cut:]) < self._ll(self.a, self.b, z[cut:], y[cut:]) - 1e-4:
             self.a, self.b, self.version = a, b, self.version + 1
             return True
@@ -92,12 +105,14 @@ class Platt:
                 "n_raw": self.n_raw,
                 "buf": [[z, y, v] for z, y, v in self.buf],
                 "min_samples": self.min_samples,
-                "refit_every": self.refit_every}
+                "refit_every": self.refit_every,
+                "fit_intercept": self.fit_intercept}
 
     @classmethod
     def from_state(cls, d):
         obj = cls(min_samples=d.get("min_samples", 300),
-                  refit_every=d.get("refit_every", 100))
+                  refit_every=d.get("refit_every", 100),
+                  fit_intercept=d.get("fit_intercept", True))
         obj.a, obj.b, obj.version = d["a"], d["b"], d["version"]
         obj.n_raw = d.get("n_raw", len(d["buf"]))
         obj.buf = deque([(float(z), float(y), int(v)) for z, y, v in d["buf"]],
