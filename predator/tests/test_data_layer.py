@@ -266,6 +266,14 @@ async def test_adapter_rest_methods_typed_and_soft_fail():
     assert isinstance(oi, OpenInterest) and oi.oi == 12345.5
     m = await okx.get_mark_price("BTCUSDT")
     assert isinstance(m, MarkPrice) and m.mark == 59400.5
+    # Mark-price fallback: primary endpoint down -> singular ticker's markPx.
+    rest_fb = make_rest_get([
+        ("public/mark-price", AdapterUnavailable("REST -> HTTP 404")),
+        ("market/ticker", {"data": [{"markPx": "59401.5", "ts": "1795876777000"}]}),
+    ])
+    okx_fb = OkxAdapter(["BTCUSDT"], rest_get=rest_fb)
+    m2 = await okx_fb.get_mark_price("BTCUSDT")
+    assert m2.mark == 59401.5 and okx_fb.available is True
     kl = await okx.get_klines("BTCUSDT")
     assert len(kl) == 1 and isinstance(kl[0], Kline) and kl[0].close == 59405.0
 

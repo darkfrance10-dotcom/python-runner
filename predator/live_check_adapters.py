@@ -42,19 +42,23 @@ async def main():
     await asyncio.sleep(1)
 
     for label, adapter in (("OKX WS", okx), ("Bybit WS", bybit)):
-        try:
-            count = 0
-            async with asyncio.timeout(15):
-                async for ev in adapter.stream("BTCUSDT"):
-                    count += 1
-                    print(f"LIVE {label}: OK 1st event {type(ev).__name__} {str(ev)[:160]}", flush=True)
+        done = False
+        for attempt in (1, 2):  # one retry: public WS handshakes flake transiently
+            try:
+                async with asyncio.timeout(15):
+                    async for ev in adapter.stream("BTCUSDT"):
+                        print(f"LIVE {label}: OK 1st event {type(ev).__name__} {str(ev)[:160]}", flush=True)
+                        done = True
+                        break
+                if done:
                     break
-            if count == 0:
-                ok = False
-                print(f"LIVE {label}: FAILED no event in 15s", flush=True)
-        except Exception as e:
+                print(f"LIVE {label}: attempt {attempt}: no event in 15s", flush=True)
+            except Exception as e:
+                print(f"LIVE {label}: attempt {attempt} FAILED {type(e).__name__}: {str(e)[:160]}", flush=True)
+            await asyncio.sleep(2)
+        if not done:
             ok = False
-            print(f"LIVE {label}: FAILED {type(e).__name__}: {str(e)[:160]}", flush=True)
+            print(f"LIVE {label}: FAILED after 2 attempts", flush=True)
         await asyncio.sleep(1)
 
     print(f"LIVE SUMMARY: {'ALL OK' if ok else 'FAILURES (see above)'}", flush=True)

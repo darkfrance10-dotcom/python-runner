@@ -139,12 +139,22 @@ class OkxAdapter(ExchangeAdapter):
                             time.time(), float(row["oi"]))
 
     async def get_mark_price(self, symbol: str) -> MarkPrice:
-        j = await self._get("/api/v5/market/mark-price",
-                            {"instType": "SWAP",
-                             "instId": self.to_exchange_symbol(symbol)})
-        row = j["data"][0]
-        return MarkPrice(self.name, symbol.upper(), int(row["ts"]) / 1000,
-                         time.time(), float(row["markPx"]))
+        # Primary: public mark-price endpoint (instType + instId).
+        # Fallback: singular market ticker, which also carries markPx.
+        # (/api/v5/market/mark-price does NOT exist — 404, found live 28 Nov 2026.)
+        try:
+            j = await self._get("/api/v5/public/mark-price",
+                                {"instType": "SWAP",
+                                 "instId": self.to_exchange_symbol(symbol)})
+            row = j["data"][0]
+            return MarkPrice(self.name, symbol.upper(), int(row["ts"]) / 1000,
+                             time.time(), float(row["markPx"]))
+        except AdapterUnavailable:
+            j = await self._get("/api/v5/market/ticker",
+                                {"instId": self.to_exchange_symbol(symbol)})
+            row = j["data"][0]
+            return MarkPrice(self.name, symbol.upper(), int(row["ts"]) / 1000,
+                             time.time(), float(row["markPx"]))
 
     async def get_klines(self, symbol: str, interval: str = "1m", limit: int = 100):
         j = await self._get("/api/v5/market/candles",

@@ -105,7 +105,7 @@ class ExchangeAdapter(ABC):
     async def _get(self, path: str, params: Optional[dict] = None) -> dict:
         """GET ``rest_base + path``; marks the adapter down on failure."""
         try:
-            return await self._rest_get(self.rest_base + path, params)
+            result = await self._rest_get(self.rest_base + path, params)
         except AdapterUnavailable as e:
             self.available = False
             self.last_error = str(e)
@@ -114,6 +114,9 @@ class ExchangeAdapter(ABC):
             self.available = False
             self.last_error = f"{type(e).__name__}: {e}"
             raise AdapterUnavailable(self.last_error) from e
+        self.available = True
+        self.last_error = None
+        return result
 
     async def get_funding(self, symbol: str):
         """Current funding rate. Raises AdapterUnavailable when unsupported."""
