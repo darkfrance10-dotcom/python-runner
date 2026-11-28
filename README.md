@@ -9,6 +9,11 @@
 - Test ping sur Actions : **PASS** — run 46089971757, 19 s, « Yahoo OK depuis
   ce runner » (6E=F, dernier close 27 nov. 18:00 UTC, 1,0944).
 - Prochain signal : lun. 30 nov. 09:15 UTC, règlement 16:05 UTC (lun-ven).
+- **Chaîne never-stop PROUVÉE** : run test 3 min 46090618630 SUCCESS
+  (3 passages bot, arrêt propre, 0 relance) → run suivant 46090892966
+  déclenché tout seul, en cours (340 min, jusqu'à ~06:40 UTC).
+  Correctif appliqué : `pull --rebase` avant chaque push d'état (un push
+  avait été perdu en course pendant le test).
 
 ## VPS « qui ne s'arrête (presque) jamais » — never-stop
 
