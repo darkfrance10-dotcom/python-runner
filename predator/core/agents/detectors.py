@@ -256,6 +256,90 @@ class DetectorEngine:
         self._states: dict[str, _SymbolState] = {}
         self._last_fire: dict[tuple, float] = {}
 
+    # ------------------------------------------------------------ state (Stage 8)
+    def state_dict(self) -> dict:
+        """All rolling detector state (bounded deques + cooldown clocks),
+        so a relay restart resumes detection mid-history instead of
+        re-warming 120 ticks of mids / returns / spreads."""
+        states = {}
+        for sym, st in self._states.items():
+            states[sym] = {
+                "mids": list(st.mids), "rets": list(st.rets),
+                "spreads": list(st.spreads), "flows": list(st.flows),
+                "liq_hist": list(st.liq_hist),
+                "hawkes": st.hawkes.state_dict(),
+                "flow_z_norm": st.flow_z_norm.state_dict(),
+                "flow_z": st.flow_z, "accel": st.accel,
+                "prev_ratio": st.prev_ratio,
+                "imbalance": st.imbalance, "bid_depth": st.bid_depth,
+                "ask_depth": st.ask_depth,
+                "top_bid_share": st.top_bid_share,
+                "top_ask_share": st.top_ask_share,
+                "spread_bps": st.spread_bps,
+                "replenishment": st.replenishment,
+                "cancel_proxy": st.cancel_proxy,
+                "depth_delta_proxy": st.depth_delta_proxy,
+                "seen_snapshot": st.seen_snapshot,
+                "seen_flow": st.seen_flow,
+                "seen_liquidity": st.seen_liquidity,
+                "seen_regime": st.seen_regime,
+                "perps_seen": sorted(st.perps_seen),
+                "perps": dict(st.perps), "venues": dict(st.venues),
+                "regime": list(st.regime),
+                "prev_regime": (None if st.prev_regime is None
+                                else list(st.prev_regime)),
+                "last_ts": st.last_ts}
+        return {"version": 1, "imb_threshold": self.imb_threshold,
+                "accel_threshold": self.accel_threshold,
+                "min_depth": self.min_depth,
+                "cooldown_ticks": self.cooldown_ticks,
+                "states": states,
+                "last_fire": [[s, d, t] for (s, d), t in
+                              sorted(self._last_fire.items())]}
+
+    @classmethod
+    def from_state(cls, d: dict) -> "DetectorEngine":
+        obj = cls(imb_threshold=d.get("imb_threshold", 0.6),
+                  accel_threshold=d.get("accel_threshold", 0.5),
+                  min_depth=d.get("min_depth", 1.0),
+                  cooldown_ticks=d.get("cooldown_ticks", 10))
+        for sym, sd in (d.get("states") or {}).items():
+            st = _SymbolState()
+            st.mids = deque(sd.get("mids", []), maxlen=120)
+            st.rets = deque(sd.get("rets", []), maxlen=120)
+            st.spreads = deque(sd.get("spreads", []), maxlen=40)
+            st.flows = deque(sd.get("flows", []), maxlen=10)
+            st.liq_hist = deque(sd.get("liq_hist", []), maxlen=20)
+            st.hawkes = HawkesFlow.from_state(sd["hawkes"])
+            st.flow_z_norm = EWZ.from_state(sd["flow_z_norm"])
+            st.flow_z = sd.get("flow_z", 0.0)
+            st.accel = sd.get("accel", 0.0)
+            st.prev_ratio = sd.get("prev_ratio")
+            st.imbalance = sd.get("imbalance", 0.0)
+            st.bid_depth = sd.get("bid_depth", 0.0)
+            st.ask_depth = sd.get("ask_depth", 0.0)
+            st.top_bid_share = sd.get("top_bid_share", 0.0)
+            st.top_ask_share = sd.get("top_ask_share", 0.0)
+            st.spread_bps = sd.get("spread_bps", 0.0)
+            st.replenishment = sd.get("replenishment", 0.0)
+            st.cancel_proxy = sd.get("cancel_proxy", 0.0)
+            st.depth_delta_proxy = sd.get("depth_delta_proxy", 0.0)
+            st.seen_snapshot = sd.get("seen_snapshot", False)
+            st.seen_flow = sd.get("seen_flow", False)
+            st.seen_liquidity = sd.get("seen_liquidity", False)
+            st.seen_regime = sd.get("seen_regime", False)
+            st.perps_seen = set(sd.get("perps_seen", []))
+            st.perps = dict(sd.get("perps", {}))
+            st.venues = dict(sd.get("venues", {}))
+            st.regime = tuple(sd.get("regime", ["UNKNOWN", 0.0]))
+            pr = sd.get("prev_regime")
+            st.prev_regime = None if pr is None else tuple(pr)
+            st.last_ts = sd.get("last_ts", 0.0)
+            obj._states[sym] = st
+        obj._last_fire = {(s, d): float(t)
+                          for s, d, t in d.get("last_fire", [])}
+        return obj
+
     # ------------------------------------------------------------ state
     def _state(self, symbol: str) -> _SymbolState:
         return self._states.setdefault(symbol.upper(), _SymbolState())

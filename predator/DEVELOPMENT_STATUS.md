@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~20:00 CET — Stage 7 DONE (full Part 9 advanced execution engine, 223/223 green).
+Last update: 28 Nov 2026 ~21:30 CET — Stage 8 DONE (integrated v2 paper runtime, relay-proof persistence, 240/240 green).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -833,9 +833,9 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
   market data is involved.
 
 ### Stage 7 — what remains / deferred
-- **GTC orders have no expiry** (v1 had a 30 s TTL) — a working order
-  that never trades stays WORKING; expiry/cancel wiring is Stage 8
-  runtime work.
+- **GTC expiry — DONE in Stage 8** (`Config.gtc_ttl_s = 30.0`, v1 TTL;
+  expiry checked before execution; expired orders cancel and never
+  fill — AUDIT.md §14.4).
 - **TWAP children are always market orders** — a limit parent with
   `execution: twap` is accepted as a plain limit (documented); a
   passive TWAP is not modeled.
@@ -844,12 +844,13 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
 - **Queue position stays an approximation**; **impact kappa (10 bps)
   is uncalibrated** — both need real fills / real data (Stage 10).
 - **Funding accrues only on `market.funding` messages** — no funding
-  timer in the agent yet; Stage 8 wires it from OKX Funding events.
+  timer in the agent yet; Stage 8 wired it from OKX Funding events
+  in the runtime (AUDIT.md §14.5).
 - **The `order.approved` flag remains the trust anchor** (Stage 6
   §12.7) — unchanged, extended to the new paths.
 - `run_core_paper.py` / `run_recorded` still run the single-horizon
-  LPI; wiring the agent system (now with the full execution engine)
-  into the paper runtime is Stage 8 work.
+  LPI; the agent system (now with the full execution engine) is wired
+  into the paper runtime via `run_paper_v2.py` (Stage 8).
 
 ### Stage 8 prerequisites (now satisfied)
 - The execution engine is complete (market/limit, queue, partial
@@ -861,6 +862,107 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
   orders + the paper ledger across 6 h relays (audit F-02/F-12 family),
   and start the live recorder (Stage 1) so Stage 10 has real data.
 
+## Stage 8 — Paper trading runtime (Part 10) — DONE (28 Nov 2026)
+
+One entry point, `predator/run_paper_v2.py` (PAPER only, refuses LIVE),
+three modes: synthetic (deterministic generator), recorded-replay
+(Stage 1 JSONL recordings, same order/timestamps), live-feed (Stage 1
+DataLayer: OKX perps primary, Bybit WS secondary, Vision spot anchor;
+operator-only, never in unit tests). `PaperRuntime`
+(`predator/core/paper_runtime.py`) wires `build_system` +
+`Orchestrator.run` and runs the full decision path every tick
+(RADAR → FLOW/LIQUIDITY → QUANT/PREDICTOR multi-horizon + regime →
+HUNTER → EVALUATOR → ARBITER → SURVIVOR → EXECUTION) with the complete
+paper lifecycle (entries, exits, fees, slippage, funding, partial
+fills, ledger, equity, drawdown). Single symbol for now (BTCUSDT
+default); multi-symbol is a later extension.
+
+### 8a. What is genuinely complete
+- **Relay persistence, proven exact.** All decision-relevant state
+  persists under `state/predator/` (`state.db` + `memory.db`, both
+  gitignored — runtime state is never committed) as
+  `core_<agent>_paper`: positions, working orders (incl. GTC), ledger,
+  equity/drawdown/daily-loss budgets + halt state, learned state (logit
+  weights, calibration params, skill pairs, HMM params, MEMORY
+  patterns, EVALUATOR outcomes). Relay tests prove a relayed run
+  equals an uninterrupted run EXACTLY (equity/cash/peak/drawdown/
+  fees/funding/trades/fills/ledger/position/skill_table + direct MH,
+  regime and HUNTER `state_dict()` equality): position relay
+  86+44=130 ticks; working-order relay (GTC limit 6.0 @ 99.9 fills as
+  maker at tick 90, same order id); halt+budgets relay (5 errors →
+  halt survives, no approvals while halted, manual resume works);
+  CLI relay (`--ticks 86` then `--ticks 44 --skip 86` vs `--ticks 130`:
+  memory_rows 130=130, skill_table identical).
+- **GTC expiry.** `Config.gtc_ttl_s = 30.0` (v1 TTL); checked before
+  execution on each snapshot; expired orders cancel with a logged
+  event and never fill (cancelled tick 101 for a ts-70 order;
+  trade-through at 102 fills nothing; control fills at 85).
+- **Funding wiring.** RADAR perps Funding events → `market.funding` →
+  `FundingLedger.accrue` (rate 0.0001 on 5.0 @ 100.025 → 0.0500125
+  charged; `None` rate → unavailable, 0 charged).
+- **data_ok gating.** Feed down/stale forces dependent QUANT heads
+  observe-only via `CalibrationMonitor.force_observe_only()` (same
+  status the skill demotion uses); auto re-promotion suspended while
+  forced; forced demotion reloads as forced.
+- **Error counting.** Runtime polls agent errors every tick into
+  `SurvivorAgent.record_error` (5 → emergency halt, tested incl.
+  relay survival + `record_ok()` reset); live mode counts adapter
+  down-transitions too.
+- **Live recorder started.** Live mode writes raw events to the Stage 1
+  raw store (`state/predator/raw/`); tested with canned adapters
+  (20+ JSONL events). Real-data accumulation starts with the first
+  live runtime run (Stage 10's input).
+- **Bugs fixed en route** (AUDIT.md §14.6): MEMORY fsync-per-tick
+  (1500 ticks: >281 s → 16.6 s after WAL + `synchronous=NORMAL`);
+  report-after-stop crash; SURVIVOR `_day` not persisted (day-boundary
+  relay bug); synthetic `--skip` stepping 0 ticks; LPI `resolved` +
+  `pending` not persisted (skill table restarted at n=0 / n=60 vs 90).
+
+### 8b. Tests — DONE
+- New `predator/tests/test_paper_runtime_stage8.py`: 17 tests (PAPER
+  guard, full lifecycle with independent ledger/equity recomputation,
+  funding, synthetic clean run + skip regression, 3 relay proofs,
+  GTC expiry ×2, data_ok gate, error-count halt, agent-errors feed,
+  recorded determinism, live recorder with canned adapters,
+  trust-timescale measurement).
+- Full suite: **240 passed from the repo root (137.91 s) AND 240 passed
+  from inside `predator/` (139.76 s)** — `/tmp/pred-stage3-venv`
+  (pytest 9.2.0), 28 Nov 2026. Breakdown: 223 Stage 1–7 + 17 new
+  Stage 8. No regressions, no existing test touched. All results
+  synthetic where market data is involved.
+
+### Stage 8 — what remains / deferred
+- **Trust-gate re-tune on real data (Stage 9/10, the big one).** The
+  real QUANT path essentially never trades on the synthetic edge: over
+  20000 synthetic ticks the very_short monitor skill swings −0.10…
+  +0.31 and `trusted()` flaps (True only at the tick-18000 checkpoint);
+  the 1000-label rolling window caps n_eff ≤ 33.3 and bounds the
+  t-stat. Lifecycle/relay tests therefore use the injected-consensus
+  pattern (AUDIT.md §14.7). The gate is NOT weakened for tests.
+- **No funding timer** (funding only on Funding events); **per-adapter
+  → head `data_ok` mapping**; **multi-symbol runtime**; **MEMORY
+  linear-scan index past ~100k rows** (per-tick cost grows with row
+  count: ~4.7 ms/tick at 300 rows, ~11 ms/tick at 1500 rows — Stage 10).
+- **ARBITER cannot yet request limit/TWAP execution** (`decide_full`
+  emits no `order_type`; ExecutionAgent defaults to market — limit/TWAP
+  only via direct `order.approved`, Stage 7 pattern).
+- **Correlation default still assumed 0.85**, not measured; **impact
+  kappa (10 bps) uncalibrated**; **queue position an approximation**.
+- **No real recorded data yet** — everything is SYNTHETIC; the live
+  recorder is wired but no live run against real exchanges was made in
+  this stage (operator-only, Stage 9/10).
+
+### Stage 9 prerequisites
+- First live runtime run(s) to start accumulating real recordings
+  (`state/predator/raw/`) — Stage 10's backtest input. The recorder,
+  relay persistence and PAPER guard are all in place; the remaining
+  work is operational (run live, watch the ledger, gather data), then
+  the trust-gate re-tune on that real data (AUDIT.md §14.7) before any
+  claim about live edge.
+- `run_core_paper.py` / `run_recorded` still run the single-horizon
+  LPI; they are superseded by `run_paper_v2.py` for v2 work (kept for
+  the Stage 2/3 harness, not deleted).
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
 1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
@@ -870,7 +972,7 @@ no signal, the correct signature). Full table: `predator/AUDIT.md` §8.
 5. **Opportunity discovery + evaluation (Part 5)** — DONE (28 Nov 2026, see above — 14 detection types + EVALUATOR agent + calibrated evaluation; LIQUIDITY true cancel tracking closed as a limitation, proxy only).
 6. **ARBITER + SURVIVOR (Part 8)** — DONE (28 Nov 2026, see above — full decision engine BUY/SELL/WAIT/REJECT with replayable decisions, complete SURVIVOR enforcement incl. sizing, correlation, leverage, emergency halt + manual-resume-only un-halt, persisted risk state v2).
 7. **Execution engine (Part 9)** — DONE (28 Nov 2026, see below — realistic paper fills: queue, partial fills, slippage, impact, latency, funding).
-8. **Paper trading (Part 10)** — PAPER only, ledger, equity/drawdown; state persisted across 6 h relays.
+8. **Paper trading (Part 10)** — DONE (28 Nov 2026, see below — integrated v2 paper runtime `run_paper_v2.py`, 3 modes, relay-proof persistence, GTC expiry, funding + data_ok + error-count wiring, live recorder started; 240/240 green).
 9. **Learning from losses (Part 11)** — error analysis, model monitoring, no auto size-up after losses.
 10. **Backtesting (Part 12)** — event-driven replay, walk-forward, OOS, Monte Carlo, ablation, sensitivity, leakage/lookahead guards.
 11. **Prop-firm adapter (Part 13)** — configurable risk rules.

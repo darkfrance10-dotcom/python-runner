@@ -62,6 +62,45 @@ class CalibrationMonitor:
         self.n_total = 0
         self._last_transition_n = 0  # cooldown: no re-transition within 500 labels
         self._trust_cache = None  # (n_total, bool) — trusted() is O(window)
+        # Stage 8 — forced observe-only (feed down / stale data): set by
+        # the QUANT agent from RADAR's per-feed ``data_ok``. While forced,
+        # the head is observe-only regardless of skill, and the automatic
+        # re-promotion path is suspended (a head must never be re-promoted
+        # on stale data). Cleared explicitly when the feed recovers.
+        self.forced_observe_only = False
+        self.force_reason = ""
+
+    # ------------------------------------------------------------ forced demotion (Stage 8)
+    def force_observe_only(self, reason: str = "feed down") -> None:
+        """Force this head observe-only (feed down / stale data). Goes
+        through the same ``status`` the skill demotion uses, so the
+        prediction's ``status`` field and ``tradeable()`` see it with no
+        second gate. Idempotent; every transition is recorded."""
+        if self.forced_observe_only:
+            return
+        self.forced_observe_only = True
+        self.force_reason = str(reason)
+        self.status = "observe_only"
+        ev = {"kind": "forced_observe_only", "n": self.n,
+              "n_eff": round(self.n_eff, 1), "reason": self.force_reason}
+        self.events.append(ev)
+        log.warning("calibration forced observe-only h=%s (%s)",
+                    self.horizon, self.force_reason)
+
+    def clear_forced_observe_only(self) -> None:
+        """Feed recovered: lift the forced demotion. The head returns to
+        ``live`` status (its skill-based verdict still applies — a head
+        with genuinely bad skill is re-demoted by ``_maybe_transition``
+        at the next 100-label check, and ``trusted()`` still gates)."""
+        if not self.forced_observe_only:
+            return
+        self.forced_observe_only = False
+        self.force_reason = ""
+        self.status = "live"
+        self.events.append({"kind": "forced_cleared", "n": self.n,
+                            "n_eff": round(self.n_eff, 1)})
+        log.warning("calibration forced observe-only cleared h=%s",
+                    self.horizon)
 
     # ------------------------------------------------------------ ingestion
     def observe(self, raw_p, cal_p, y, regime="UNKNOWN"):
@@ -164,7 +203,8 @@ class CalibrationMonitor:
             self.events.append(ev)
             log.warning("calibration demoted h=%s skill=%.4f n_eff=%.1f",
                         self.horizon, skill, self.n_eff)
-        elif self.status == "observe_only" and skill > self.repromote_skill:
+        elif (self.status == "observe_only" and not self.forced_observe_only
+                and skill > self.repromote_skill):
             self.status = "live"
             self._last_transition_n = self.n_total
             ev = {"kind": "repromoted", "n": self.n, "n_eff": round(self.n_eff, 1),
@@ -216,6 +256,8 @@ class CalibrationMonitor:
                 "repromote_skill": self.repromote_skill,
                 "min_n_eff": self.min_n_eff, "status": self.status,
                 "n_total": self.n_total,
+                "forced_observe_only": self.forced_observe_only,
+                "force_reason": self.force_reason,
                 "buf": [[p, y, r] for p, y, r in self.buf],
                 "events": list(self.events),
                 # The cached trust verdict is persisted too: without it a
@@ -234,6 +276,14 @@ class CalibrationMonitor:
                   repromote_skill=d.get("repromote_skill", 0.02),
                   min_n_eff=d.get("min_n_eff", 20))
         obj.status = d.get("status", "live")
+        obj.forced_observe_only = bool(d.get("forced_observe_only", False))
+        obj.force_reason = str(d.get("force_reason", ""))
+        # A forced demotion is restored as forced: a restart must not
+        # silently re-promote a head that was observe-only because its
+        # feed was down (the feed is still down until a fresh healthy
+        # feed-health message arrives).
+        if obj.forced_observe_only:
+            obj.status = "observe_only"
         obj.n_total = d.get("n_total", len(d.get("buf", [])))
         obj.buf = deque([(float(p), float(y), r) for p, y, r in d.get("buf", [])],
                         maxlen=obj.window)

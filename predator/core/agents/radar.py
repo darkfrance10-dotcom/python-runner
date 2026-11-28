@@ -18,6 +18,8 @@ silently treated as a quiet market.
 """
 from __future__ import annotations
 
+import json
+import logging
 import math
 
 from ..perps import PerpsFeed
@@ -25,16 +27,27 @@ from ..types import Tick
 from .base import Agent
 from .messages import TOPIC_FEED_HEALTH, TOPIC_SNAPSHOT
 
+log = logging.getLogger("predator.agents.radar")
+
 SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+
+RADAR_STATE_VERSION = 1
+
+
+def radar_state_name(name: str) -> str:
+    return f"core_radar_{name}"
 
 
 class RadarAgent(Agent):
     name = "radar"
     topics = ()  # RADAR consumes external input, not bus messages
 
-    def __init__(self, bus=None, symbols=SYMBOLS, stale_after_s: float = 15.0, timeout_s: float = 5.0):
+    def __init__(self, bus=None, symbols=SYMBOLS, stale_after_s: float = 15.0,
+                 timeout_s: float = 5.0, store=None, name: str = "default"):
         super().__init__(bus, timeout_s=timeout_s)
         self.symbols = [s.upper() for s in symbols]
+        self.store = store
+        self.state_name = radar_state_name(name)
         # symbol -> {last_ts, n_events, gaps}
         self._feeds: dict[str, dict] = {
             s: {"last_ts": None, "n_events": 0, "gaps": 0} for s in self.symbols}
@@ -49,6 +62,48 @@ class RadarAgent(Agent):
         # Last mid per (symbol, exchange) — cross-exchange detection
         # needs >= 2 venues live; one venue is a missing input.
         self._venue_mids: dict[str, dict[str, float]] = {}
+        if store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def state_dict(self) -> dict:
+        return {"version": RADAR_STATE_VERSION,
+                "feeds": {s: {"last_ts": f["last_ts"],
+                              "n_events": f["n_events"], "gaps": f["gaps"]}
+                          for s, f in self._feeds.items()},
+                "venue_mids": {s: dict(v) for s, v in self._venue_mids.items()},
+                "perps": self.perps.state_dict()}
+
+    def save(self, run_id: str = "") -> None:
+        if self.store is None:
+            return
+        self.store.save_state(self.state_name, RADAR_STATE_VERSION,
+                              json.dumps(self.state_dict()), run_id)
+
+    def _load(self) -> None:
+        rec = self.store.load_state(self.state_name,
+                                    expected_version=RADAR_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != RADAR_STATE_VERSION:
+                return
+            for s, f in (d.get("feeds") or {}).items():
+                self._feeds[s] = {"last_ts": f.get("last_ts"),
+                                  "n_events": int(f.get("n_events", 0)),
+                                  "gaps": int(f.get("gaps", 0))}
+            self._venue_mids = {s: {k: float(v) for k, v in m.items()}
+                                for s, m in (d.get("venue_mids") or {}).items()}
+            if d.get("perps") is not None:
+                self.perps = PerpsFeed.from_state(d["perps"],
+                                                  symbols=self.symbols)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("radar: stored payload unusable (%s); starting fresh", e)
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
 
     def _perps_payload(self, symbol: str, ts: float) -> dict:
         """Perps summary for one symbol at ``ts``: z-scored features from
@@ -98,15 +153,11 @@ class RadarAgent(Agent):
         self.emit(TOPIC_FEED_HEALTH, {"feeds": self.health_snapshot(tick.ts)},
                   ts=float(tick.ts))
 
-    def ingest_event(self, event) -> None:
-        """Stage 1 typed event (data.types Trade / BookUpdate / ...).
-        BookUpdates become snapshots (book-first); other kinds update feed
-        health and are counted, never dropped silently. Ticks built from a
-        BookUpdate carry zero aggressive volume (no trade info in a book).
-        Perps kinds (Funding / OpenInterest / Liquidation / MarkPrice)
-        update the PerpsFeed — they are the HUNTER perps detectors' only
-        input, and a kind with no event yet stays unavailable."""
-        from data.types import BookUpdate, Trade
+    def _record_event(self, event) -> str:
+        """Shared bookkeeping for one Stage 1 typed event: feed counters
+        (event-time staleness), the perps feed, and the per-venue mid map.
+        No bus emission — the callers decide what (if anything) to emit."""
+        from data.types import BookUpdate
         symbol = getattr(event, "symbol", "UNKNOWN").upper()
         feed = self._feeds.setdefault(symbol, {"last_ts": None, "n_events": 0, "gaps": 0})
         feed["n_events"] += 1
@@ -116,10 +167,30 @@ class RadarAgent(Agent):
         # Perps routing (also for BookUpdate: the spot-mid leg of the
         # divergence feature comes from a real book, never the index).
         self.perps.on_event(event)
+        if isinstance(event, BookUpdate) and event.bids and event.asks:
+            mid = 0.5 * (event.bids[0][0] + event.asks[0][0])
+            self._venue_mids.setdefault(symbol, {})[event.exchange] = mid
+        return symbol
+
+    def note_event(self, event) -> None:
+        """Stage 8 runtime entry point: record a typed event for perps /
+        venue-mid / feed-health state WITHOUT emitting a snapshot. The
+        runtime's ``LiveFeed`` owns tick emission; routing a BookUpdate
+        through ``ingest_event`` as well would emit a second snapshot for
+        the same book and double-step every downstream agent."""
+        self._record_event(event)
+
+    def ingest_event(self, event) -> None:
+        """Stage 1 typed event (data.types Trade / BookUpdate / ...).
+        BookUpdates become snapshots (book-first); other kinds update feed
+        health and are counted, never dropped silently. Ticks built from a
+        BookUpdate carry zero aggressive volume (no trade info in a book).
+        Perps kinds (Funding / OpenInterest / Liquidation / MarkPrice)
+        update the PerpsFeed — they are the HUNTER perps detectors' only
+        input, and a kind with no event yet stays unavailable."""
+        from data.types import BookUpdate, Trade
+        symbol = self._record_event(event)
         if isinstance(event, BookUpdate):
-            if event.bids and event.asks:
-                mid = 0.5 * (event.bids[0][0] + event.asks[0][0])
-                self._venue_mids.setdefault(symbol, {})[event.exchange] = mid
             tick = Tick(ts=int(event.ts),
                         bids=tuple((float(p), float(q)) for p, q in event.bids),
                         asks=tuple((float(p), float(q)) for p, q in event.asks),

@@ -21,12 +21,23 @@ of Stage 3, applied to candidates.
 """
 from __future__ import annotations
 
+import json
+import logging
+
 from ..config import Config
 from .base import Agent
 from .evaluation import Evaluator
 from .messages import (TOPIC_CONSENSUS, TOPIC_EVALUATED, TOPIC_LIQUIDITY,
                        TOPIC_MEMORY, TOPIC_MONITOR, TOPIC_OPPORTUNITY,
                        TOPIC_REGIME, TOPIC_SNAPSHOT)
+
+log = logging.getLogger("predator.agents.evaluator")
+
+EVALUATOR_STATE_VERSION = 1
+
+
+def evaluator_state_name(name: str) -> str:
+    return f"core_evaluator_{name}"
 
 
 class EvaluatorAgent(Agent):
@@ -35,8 +46,12 @@ class EvaluatorAgent(Agent):
               TOPIC_MEMORY, TOPIC_MONITOR, TOPIC_REGIME, TOPIC_SNAPSHOT)
 
     def __init__(self, bus=None, cfg: Config | None = None,
-                 timeout_s: float = 5.0, **evaluator_kwargs):
+                 timeout_s: float = 5.0, store=None, name: str = "default",
+                 **evaluator_kwargs):
         super().__init__(bus, timeout_s=timeout_s)
+        self.cfg = cfg or Config()
+        self.store = store
+        self.state_name = evaluator_state_name(name)
         self.evaluator = Evaluator(cfg=cfg, **evaluator_kwargs)
         self._consensus: dict | None = None
         self._liquidity: dict | None = None
@@ -45,6 +60,32 @@ class EvaluatorAgent(Agent):
         self._regime: tuple | None = None
         self._last_book: dict | None = None
         self.evaluations: list[dict] = []
+        if store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def save(self, run_id: str = "") -> None:
+        if self.store is None:
+            return
+        self.store.save_state(self.state_name, EVALUATOR_STATE_VERSION,
+                              json.dumps(self.evaluator.state_dict()), run_id)
+
+    def _load(self) -> None:
+        rec = self.store.load_state(self.state_name,
+                                    expected_version=EVALUATOR_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != EVALUATOR_STATE_VERSION:
+                return
+            self.evaluator = Evaluator.from_state(d, cfg=self.cfg)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("evaluator: stored payload unusable (%s); starting fresh", e)
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
 
     async def on_message(self, msg) -> None:
         p = msg.payload

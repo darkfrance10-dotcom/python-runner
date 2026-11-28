@@ -25,6 +25,7 @@ table grows past ~100k rows (documented, not silently slow).
 from __future__ import annotations
 
 import json
+import logging
 import math
 import sqlite3
 from pathlib import Path
@@ -34,7 +35,15 @@ from .messages import TOPIC_MEMORY, TOPIC_SNAPSHOT
 
 from data.store import repo_root
 
+log = logging.getLogger("predator.agents.memory")
+
 DEFAULT_DB = repo_root() / "state" / "predator" / "memory.db"
+
+MEMORY_STATE_VERSION = 1
+
+
+def memory_state_name(name: str) -> str:
+    return f"core_memory_{name}"
 
 
 class MemoryStore:
@@ -42,6 +51,17 @@ class MemoryStore:
         self.db_path = Path(db_path) if db_path is not None else DEFAULT_DB
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.db_path))
+        # WAL + synchronous=NORMAL (Stage 8): the agent commits once per
+        # tick (store + resolve). With the default rollback journal every
+        # commit fsyncs — measured on the real state dir, 1500 ticks took
+        # 281 s wall (21 s CPU) against 34 s on tmpfs, i.e. the runtime
+        # fell 5x behind real time on fsync alone. WAL+NORMAL removes the
+        # per-commit fsync (a clean shutdown checkpoints; only an OS
+        # crash could lose the last checkpoint window — pattern rows
+        # rebuild, and the relay model is stop-based, so this is the
+        # right trade for a 1-tick/s live loop).
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS snapshots ("
             " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -111,13 +131,50 @@ class MemoryAgent(Agent):
     topics = (TOPIC_SNAPSHOT,)
 
     def __init__(self, bus=None, db_path=None, k: int = 20,
-                 horizon_ticks: int = 30, timeout_s: float = 5.0):
+                 horizon_ticks: int = 30, timeout_s: float = 5.0,
+                 state_store=None, name: str = "default"):
         super().__init__(bus, timeout_s=timeout_s)
         self.store = MemoryStore(db_path)
+        self.state_store = state_store
+        self.state_name = memory_state_name(name)
         self.k = k
         self.horizon_ticks = horizon_ticks
         self._prev_mid: dict[str, float] = {}
         self.last_recall: dict | None = None
+        if state_store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def save(self, run_id: str = "") -> None:
+        """The pattern rows live in SQLite already (durable per write).
+        Only ``_prev_mid`` needs the state store: without it the first
+        post-restart feature vector carries ret=0 instead of the true
+        1-tick return, and the recall base rate diverges from the
+        uninterrupted run."""
+        if self.state_store is None:
+            return
+        self.state_store.save_state(
+            self.state_name, MEMORY_STATE_VERSION,
+            json.dumps({"version": MEMORY_STATE_VERSION,
+                        "prev_mid": self._prev_mid}), run_id)
+
+    def _load(self) -> None:
+        rec = self.state_store.load_state(self.state_name,
+                                          expected_version=MEMORY_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != MEMORY_STATE_VERSION:
+                return
+            self._prev_mid = {s: float(v)
+                              for s, v in (d.get("prev_mid") or {}).items()}
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("memory: stored payload unusable (%s); starting fresh", e)
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
 
     def features_from_snapshot(self, p: dict) -> list[float]:
         symbol = p["symbol"]

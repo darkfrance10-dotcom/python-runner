@@ -21,3 +21,38 @@ A model may influence trades only after beating the naive baseline's Brier score
 ## Known limits
 Spot long-only (no funding payments; funding/OI are signals). Pending orders are not persisted across restart (positions are).
 Priors in ForcedFlowModel are unvalidated. Synthetic data (backtesting/synthetic.py) is for plumbing tests only.
+
+---
+
+## PROJECT PREDATOR v2 — paper runtime (branch `predator-v2`, PAPER ONLY)
+
+The v2 engine lives in `core/` + `core/agents/` with its own docs:
+`DEVELOPMENT_STATUS.md` (stage log) and `AUDIT.md` (evidence). Stage 8
+DONE: the integrated paper runtime with relay-proof persistence.
+
+Launch (from `predator/`):
+
+```
+# Synthetic (tests / demos) — 1500 ticks, state in state/predator/
+python run_paper_v2.py --mode synthetic --ticks 1500
+# Relay continuation: first 86 ticks, then 44 more on the same state dir
+python run_paper_v2.py --mode synthetic --ticks 86 --state-dir state/predator/
+python run_paper_v2.py --mode synthetic --ticks 44 --skip 86 --state-dir state/predator/
+# Recorded replay (deterministic; same recording => same ledger, twice)
+python run_paper_v2.py --mode recorded --recording rec.jsonl
+# Live feed (OPERATOR ONLY — real adapters, records raw events to state/predator/raw/)
+python run_paper_v2.py --mode live
+```
+
+Mandatory config: `TRADING_MODE=PAPER`, `LIVE_TRADING_ENABLED=false`,
+`INITIAL_CAPITAL=1000` (LIVE is refused). Full decision path every tick
+(RADAR → FLOW/LIQUIDITY → QUANT/PREDICTOR multi-horizon + regime →
+HUNTER → EVALUATOR → ARBITER → SURVIVOR → EXECUTION) with entries,
+exits, fees, slippage, funding, partial fills, ledger, equity and
+drawdown. State persists across 6 h relays under `state/predator/`
+(gitignored). Tests: `python -m pytest tests/ -q` — 240 passed
+(28 Nov 2026, both from the repo root and from inside `predator/`).
+All market-data results so far are SYNTHETIC — no real recorded data
+exists yet. The v2 runtime is NOT wired into the live chain (merge
+decision after Stage 13); never touch `never-stop.yml`, `host.py` or
+`predator_runner.py` for v2 work.

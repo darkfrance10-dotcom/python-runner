@@ -83,7 +83,12 @@ class SurvivorAgent(Agent):
     def state_dict(self) -> dict:
         d = {"version": STATE_VERSION, "equity": self.equity,
              "peak": self.peak, "day_start": self.sv.day_start,
-             "halted": self.sv.halted, "reason": self.sv.reason}
+             "halted": self.sv.halted, "reason": self.sv.reason,
+             # The event-time day of the last snapshot seen: without it a
+             # relay that crosses a day boundary silently swallows the
+             # day rollover (a daily-loss halt would stay latched into
+             # the new day instead of clearing at the boundary).
+             "day": self._day}
         d.update(self.sv.risk_state_dict())
         d["equity"] = self.equity  # agent equity is authoritative
         return d
@@ -111,6 +116,7 @@ class SurvivorAgent(Agent):
             self.sv.day_start = float(d["day_start"])
             self.sv.halted = bool(d["halted"])
             self.sv.reason = str(d["reason"])
+            self._day = d.get("day")
             self._was_halted = self.sv.halted
             if version == STATE_VERSION:
                 # v2 fields: positions, error count, correlations, history.

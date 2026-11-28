@@ -1412,3 +1412,270 @@ from inside ``predator/`` (99.44 s)** — ``/tmp/pred-stage3-venv``
 Stage 7. No regressions, no existing test touched. Also 29/29 with
 hostile bracketed-IPv6 ``no_proxy`` set. All results synthetic where
 market data is involved.
+
+---
+
+## 14. Stage 8 — paper trading runtime (Part 10) — 28 Nov 2026
+
+### 14.1 Runtime architecture
+
+One entry point, `predator/run_paper_v2.py`, PAPER only (refuses LIVE
+exactly like the existing guards: `TRADING_MODE=PAPER`,
+`LIVE_TRADING_ENABLED=false`, `INITIAL_CAPITAL=1000`, enforced in
+`config_from_env()` and in `Config` itself). Three modes, one code path
+for the decision system in all of them:
+
+- **synthetic** — deterministic `synthetic(seed, n)` ticks, for tests
+  and demos. `--ticks N` is the number of ticks to RUN; `--skip K`
+  continues a relay at tick K (`--ticks 44 --skip 86` steps 86..129).
+- **recorded** — Stage 1 deterministic replay of JSONL recordings
+  (`--recording file.jsonl`, repeatable); same event order/timestamps
+  as recorded.
+- **live** — the Stage 1 `DataLayer` (OKX perps primary, Bybit WS
+  secondary, Vision spot anchor; graceful degradation, starts safely
+  with any subset of feeds including zero) feeding typed events through
+  `live_feed.py` into the agent system. Operator-only: no live network
+  in unit tests (tested with canned adapters only).
+
+The runtime (`predator/core/paper_runtime.py`, `PaperRuntime`) builds
+the full system via `build_system` + `Orchestrator.run` and runs the
+complete decision path on every tick: RADAR → FLOW/LIQUIDITY →
+QUANT/PREDICTOR (multi-horizon + regime) → HUNTER → EVALUATOR →
+ARBITER → SURVIVOR → EXECUTION, simulating the full paper lifecycle:
+entries, exits, fees, slippage, funding, partial fills, position
+management, realized/unrealized P&L, equity, drawdown, complete trade
+ledger. Single symbol for now (default BTCUSDT, configurable);
+`build_system` builds one QuantAgent per symbol, so multi-symbol is a
+later extension, not a redesign.
+
+Event routing (same code path live == recorded): typed events go to
+`LiveFeed` for Ticks; Funding/OI/Liquidation/MarkPrice/Kline go to
+`RadarAgent.note_event()` (perps + venue-mid + feed-health bookkeeping,
+NO snapshot emission — avoids double-stepping downstream agents, since
+`ingest_event` on BookUpdate also emits a snapshot). Funding events
+additionally publish `market.funding` on the bus. Unknown event kinds
+are counted and logged, never fabricated.
+
+### 14.2 Relay persistence (the core requirement)
+
+Everything decision-relevant persists under `state/predator/`
+(`state.db` versioned SQLite + `memory.db` + `raw/` recordings;
+`state.db*`/`memory.db*` and `raw/` are gitignored — runtime state is
+never committed). State names are `core_<agent>_paper`
+(`core_survivor_paper`, `core_execution_paper`, `core_mh_paper`,
+`core_regime_paper`, `core_quant_paper`, `core_radar_paper`,
+`core_hunter_paper`, `core_flow_paper`, `core_liquidity_paper`,
+`core_memory_paper`, `core_arbiter_paper`, `core_evaluator_paper`).
+Persisted per agent: SURVIVOR (equity/peak/day_start/day/halt/reason/
+error count/budgets — see §14.6 bug 3 for the day field), EXECUTION
+(account, working order incl. full Order + WorkingOrder state,
+funding ledger + payments log, fills, impact window, order sequence),
+QUANT (multi-horizon engine + regime + `_prev_mid` + `last_regime`),
+EVALUATOR (OutcomeStore + Platt + calibration pairs), MEMORY
+(`_prev_mid`; pattern rows already durable in SQLite), HUNTER
+(DetectorEngine deques + cooldown clocks), FLOW (EWZ/Hawkes/deques/
+prev_ratio), LIQUIDITY (`_prev`), RADAR (feeds, venue mids, PerpsFeed
+state), ARBITER (`_positions` + `_positions_known`). PREDICTOR/MACRO
+are per-tick/stateless and need no persistence. ARBITER
+`_evaluations`/`_opportunities` and HUNTER `candidates` are
+same-tick-only, transient by design. The relay boundary is between
+ticks (bus drained). Order ids never repeat across a relay: the
+execution order sequence moved from a module-global counter to a
+per-agent counter persisted as `next_order_seq`.
+
+Two persistence gaps were found by the relay tests and fixed in this
+stage (both in `core/lpi.py`, LPI `state_dict`/`from_state`):
+- **`resolved` was not saved.** The matured-label history that
+  `brier_skill()` (and hence the reported skill table) reads was
+  dropped at every stop, so a relayed run's skill table restarted at
+  n=0 while the uninterrupted arm showed n=90.
+- **`pending` was not saved.** Stage 3 had called the in-flight
+  forecast queue "transient by design"; the relay test measured the
+  cost exactly: very_short n=60 vs 90 — the 30-label gap is precisely
+  the horizon (30 ticks) of labels in flight at the boundary. Stage 8's
+  relay-exactness supersedes the Stage 3 design note; both deques are
+  bounded (pending ≤ horizon entries per head, resolved ≤ 5000), so the
+  payload stays small and is written only at periodic saves + stop.
+
+### 14.3 Relay proof (measured)
+
+`predator/tests/test_paper_runtime_stage8.py`, relay tests on
+hand-built ticks (injected BUY consensus at ts 70, planted imbalance,
+thin tick-71 book → partial fill 5.0/6.0 @ 100.025; time exit at
+tick 101):
+
+- **Position relay** (run A 0..85, run B 86..129 vs uninterrupted
+  0..129): equity, cash, peak, drawdown, fees, funding, n_trades,
+  n_fills, memory_rows, ledger, fills, position and skill_table all
+  EQUAL; MH engine `state_dict()`, regime `state_dict()` and HUNTER
+  engine `state_dict()` EQUAL by direct comparison. Tick counts:
+  86 + 44 = 130. The trade closed by time exit at tick 101 in both
+  arms. Run B's fresh runtime loaded the open position (5.0 @ 100.025)
+  before stepping a tick.
+- **Working-order relay** (GTC limit buy 6.0 @ 99.9, rests at 80,
+  fills as maker at tick 90): same full equality; order id identical
+  across the relay; fill 6.0 @ 99.9, maker fee 0.0002.
+- **Halt + budgets relay** (5 errors → halt "repeated errors" before
+  stop; run B loads halt, error_count 5, same equity/peak/day_start;
+  no approvals while halted even with a fresh BUY consensus; manual
+  resume works after the relay).
+- **CLI relay** (synthetic, `--ticks 86` then `--ticks 44 --skip 86`
+  vs `--ticks 130` uninterrupted, separate state dirs): 86 + 44 = 130
+  ticks, memory_rows 130 = 130, skill_table identical, equity 1000.0 =
+  1000.0, halted False in both.
+
+### 14.4 GTC expiry
+
+`Config.gtc_ttl_s = 30.0` (v1 TTL), validated `> 0`. Event time comes
+from the decision tick; the expiry check runs BEFORE execution on each
+snapshot and applies to resting GTC limit orders only. An expired order
+emits a CANCELLED empty fill (kind `"order"`, note with the expiry) and
+can never fill afterwards. Tested: order decided ts 70, TTL 30 —
+cancelled at tick 101 (101−70=31 > 30), trade-through at 102 fills
+nothing; control arm with trade-through at tick 85 fills 6.0 as maker.
+
+### 14.5 Wiring closed from earlier stages
+
+- **Funding**: RADAR perps Funding events → `market.funding` →
+  `FundingLedger.accrue`. Charged in the runtime when the rate is
+  available (measured: rate 0.0001 on 5.0 @ 100.025 → payment
+  0.0500125, reported 0.050012 after the report's 6-decimal rounding);
+  `None` rate records `status: "unavailable"` and charges 0
+  (`funding_unavailable == 1`). No funding timer exists (Stage 7
+  note stands): funding accrues exactly when a Funding event arrives,
+  and the report honestly says "no funding rate seen — charged 0,
+  never invented" when none ever arrived.
+- **data_ok gating**: QuantAgent subscribes to `market.feed_health`;
+  `data_ok=False` for its symbol forces ALL heads observe-only via
+  `CalibrationMonitor.force_observe_only()` (the same `status` field
+  the skill demotion uses, so `tradeable()` sees it with no second
+  gate); auto re-promotion is suspended while forced and the demotion
+  is cleared explicitly on recovery. A forced demotion reloads as
+  forced (a restart must not silently re-promote a head whose feed is
+  still down). SURVIVOR's feed-outage halt (down AND stale > 60 s)
+  remains the second line. Per-adapter → head mapping is future work
+  (perps heads are OFF by default; `use_perps=False`).
+- **Error counting**: the runtime polls orchestrator-counted agent
+  errors after every tick (`_poll_agent_errors`) into
+  `SurvivorAgent.record_error` (5 consecutive → emergency halt), and
+  in live mode counts adapter available→down transitions via DataLayer
+  health polling. Tested: 4 errors → no halt, 5th → halted ("repeated
+  errors"), halt survives a relay, manual resume works, `record_ok()`
+  resets the counter.
+- **Live recorder**: in live mode the DataLayer writes raw events to
+  the Stage 1 raw store (`state/predator/raw/`, rotation already
+  exists). Tested with canned adapters: 20+ events recorded as JSONL,
+  first event BTCUSDT. Real-data accumulation starts with the first
+  live runtime run — Stage 10's input. No live run against real
+  exchanges was made in this stage.
+
+### 14.6 Bugs found and fixed during Stage 8
+
+1. **MEMORY fsync-per-tick (performance)**. First CLI smoke run
+   (`--mode synthetic --ticks 1500` on the real state dir) took >281 s
+   wall (21 s CPU) and was killed — mostly idle/sleeping, state.db-wal
+   growing. Root cause: `MemoryStore` committed with a full fsync per
+   tick (rollback-journal mode). Fix: WAL + `synchronous=NORMAL` in
+   `MemoryStore.__init__`. Same run after the fix: **16.6 s for 1500
+   ticks** (~11 ms/tick, ~45× faster than real time; a 6 h live run at
+   21600 ticks is ~4 min CPU). Tradeoff documented in code: a clean
+   shutdown checkpoints; only an OS crash could lose the last
+   checkpoint window, pattern rows rebuild, and the relay model is
+   stop-based.
+2. **Report after stop (crash)**. `run()` built the report AFTER
+   `stop()` closed the MEMORY sqlite → `ProgrammingError: Cannot
+   operate on a closed database`. Fixed: `run()` builds the report
+   BEFORE `stop()`; `_memory_rows()` is None-safe.
+3. **SURVIVOR day-boundary relay bug (real)**. `SurvivorAgent`
+   `state_dict` did not persist `_day`: a relay crossing a day
+   boundary silently swallowed the rollover and a daily-loss halt
+   stayed latched. Fixed: `"day"` persisted and restored.
+4. **Synthetic `--skip` stepped 0 ticks (CLI)**. `--ticks 44 --skip 86`
+   generated only 44 ticks and skipped all of them. Fixed:
+   `_run_synthetic` generates skip+n ticks, so `--ticks` means ticks
+   to RUN after the skip. Regression test added.
+5. **LPI `resolved`/`pending` not persisted** — see §14.2.
+
+### 14.7 The trust gate on the synthetic edge (measured — read before Stage 9)
+
+The real QUANT path essentially never trades on the synthetic edge
+within reasonable test time. Standalone `MultiHorizonLPI`, synthetic
+seed 1, warmup 100, 20000 ticks: very_short monitor skill swings
+−0.10…+0.31 and `trusted()` flaps (demoted once at skill −0.2245,
+re-promoted at +0.1492; trusted True ONLY at the tick-18000 checkpoint,
+t=2.17; False again at 20000, t=0.48, skill +0.114). Root cause: the
+rolling window is capped at 1000 labels → n_eff ≤ 33.3 bounds the
+t-stat. Consequence: lifecycle/relay tests use the Stage 6/7
+injected-consensus pattern (publish a tradeable consensus on the bus
+before the planted tick), NOT the real QUANT path — they test the
+lifecycle (entries/exits/fees/funding/partial fills/ledger/equity
+math), not QUANT trust. Two full-system gates the Stage 7 e2e never
+met had to be stood in by the harness, and both are honest test
+design, documented in the test file: (a) the real QUANT monitor
+reports the head UNTRUSTED on this edge, so the harness injects a
+trusted-monitor state (skill 0.15, n=500, live); (b) real MEMORY on
+flat ticks resolves every outcome to 0.0, so its recall (base_rate 0.0)
+correctly REJECTs a BUY at the ARBITER's memory-contradiction gate —
+the harness injects a non-contradicting recall (base_rate 0.6, 20
+neighbours). Both injections also set the ARBITER attribute directly,
+because `pump()` delivers one round's messages concurrently in
+ARBITER's topic order (CONSENSUS before MONITOR/MEMORY), so a
+same-round bus publication would land AFTER the decision it was meant
+to inform. The trust-gate re-tune on real data is Stage 9/10 work; the
+gate itself is NOT weakened for tests. The trust-timescale test
+(~13 s) pins this behavior: very_short `brier_skill > 0` at end and
+`trusted()` True at least once over 20000 ticks, but NOT at tick 20000.
+
+### 14.8 Launch commands
+
+From `predator/` (or the repo root with `predator/` prefixed paths;
+see `predator/README.md`):
+
+```
+# Synthetic (tests / demos) — 1500 ticks, state in state/predator/
+python run_paper_v2.py --mode synthetic --ticks 1500
+# Relay continuation: first 86 ticks, then 44 more on the same state dir
+python run_paper_v2.py --mode synthetic --ticks 86 --state-dir state/predator/
+python run_paper_v2.py --mode synthetic --ticks 44 --skip 86 --state-dir state/predator/
+# Recorded replay (deterministic; same recording => same ledger, twice)
+python run_paper_v2.py --mode recorded --recording rec.jsonl
+# Live feed (OPERATOR ONLY — real adapters, records raw events to state/predator/raw/)
+python run_paper_v2.py --mode live
+```
+
+Recorded-replay determinism (CLI, verified 28 Nov 2026): two runs of
+the same 130 s recording (261 events, 1 Funding @ 0.0001) on fresh
+state dirs — ALL compared keys equal (ticks 130, events 261,
+funding_events 1, last_funding_rate 0.0001, memory_rows 130).
+Synthetic CLI: 300 ticks in 1.4 s, trades=0, equity=1000.0. All
+results synthetic where market data is involved.
+
+### 14.9 What is still synthetic / not done
+
+- No real recorded data exists yet; every market-data result in this
+  stage is SYNTHETIC. The live recorder is wired but no live run
+  against real exchanges was made in this stage.
+- No funding timer (funding only on Funding events); per-adapter →
+  head `data_ok` mapping; multi-symbol runtime; MEMORY linear-scan
+  index past ~100k rows (Stage 10: per-tick cost grows with row count
+  — ~4.7 ms/tick at 300 rows, ~11 ms/tick at 1500 rows).
+- ARBITER cannot yet request limit/TWAP execution: `decide_full`
+  emits no `order_type`, ExecutionAgent defaults to market, so
+  limit/TWAP orders only enter via direct `order.approved` (Stage 7
+  pattern). Correlation default still assumed 0.85, not measured.
+- Impact kappa (10 bps) still uncalibrated; queue position still an
+  approximation (§13.1).
+
+### 14.10 Stage 8 test evidence
+
+New `predator/tests/test_paper_runtime_stage8.py` (17 tests: PAPER
+guard 2, full lifecycle 1, funding 1, synthetic clean run 1,
+synthetic skip 1, relay position 1, relay working order 1, relay
+halt/budgets 1, GTC expiry 2, data_ok gate 1, error-count halt 1,
+agent-errors feed counter 1, recorded determinism 1, live recorder
+with canned adapters 1, trust-timescale measurement 1).
+**Full suite: 240 passed from the repo root (137.91 s) AND 240 passed
+from inside `predator/` (139.76 s)** — `/tmp/pred-stage3-venv`
+(pytest 9.2.0), 28 Nov 2026. Breakdown: 223 Stage 1–7 + 17 new
+Stage 8. No regressions, no existing test touched. All results
+synthetic where market data is involved.

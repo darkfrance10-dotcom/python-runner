@@ -87,3 +87,21 @@ sur plusieurs semaines. Tant que ce n'est pas atteint, ça reste du papier.
 Le passage au réel demandera en plus : un vrai VPS permanent (Oracle
 Always Free, 2 OCPU / 12 Go, carte bancaire exigée), clés API en Secrets
 GitHub (jamais dans le code, sans droit de retrait), et un stop global.
+
+---
+
+## PROJECT PREDATOR v2 (branch `predator-v2`, PAPER ONLY)
+
+La v2 est développée sur la branche `predator-v2` (jamais sur `main`,
+jamais dans la chaîne live v1). Lancement du paper runtime :
+
+```
+cd predator && python run_paper_v2.py --mode synthetic --ticks 1500
+```
+
+Voir `predator/README.md` (section v2), `predator/DEVELOPMENT_STATUS.md`
+et `predator/AUDIT.md`. Stage 8 DONE (28 nov. 2026) : runtime papier
+intégré, 3 modes (synthetic / recorded / live), persistance prouvée
+exacte entre relais, GTC expiry, funding + data_ok + error-count wiring,
+enregistreur live démarré. Tests : 240/240 verts. Tout résultat de
+marché reste SYNTHÉTIQUE tant qu'aucune donnée réelle n'est enregistrée.

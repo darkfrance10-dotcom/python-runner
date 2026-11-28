@@ -32,6 +32,9 @@ a candidate/evaluation is being decided.
 """
 from __future__ import annotations
 
+import json
+import logging
+
 from ..config import Config
 from .base import Agent
 from .decision import TP_BPS, SL_BPS, decide_full
@@ -39,6 +42,14 @@ from .messages import (TOPIC_CONSENSUS, TOPIC_DECISION, TOPIC_EQUITY,
                        TOPIC_EVALUATED, TOPIC_FILL, TOPIC_LIQUIDITY,
                        TOPIC_MACRO, TOPIC_MEMORY, TOPIC_MONITOR,
                        TOPIC_OPPORTUNITY, TOPIC_REGIME, TOPIC_SNAPSHOT)
+
+log = logging.getLogger("predator.agents.arbiter")
+
+ARBITER_STATE_VERSION = 1
+
+
+def arbiter_state_name(name: str) -> str:
+    return f"core_arbiter_{name}"
 
 
 class ArbiterAgent(Agent):
@@ -48,10 +59,13 @@ class ArbiterAgent(Agent):
               TOPIC_EQUITY, TOPIC_FILL, TOPIC_MONITOR, TOPIC_REGIME)
 
     def __init__(self, bus=None, cfg: Config | None = None,
-                 tp_bps: float = TP_BPS, sl_bps: float = SL_BPS, timeout_s: float = 5.0):
+                 tp_bps: float = TP_BPS, sl_bps: float = SL_BPS, timeout_s: float = 5.0,
+                 store=None, name: str = "default"):
         super().__init__(bus, timeout_s=timeout_s)
         self.cfg = cfg or Config()
         self.tp_bps, self.sl_bps = tp_bps, sl_bps
+        self.store = store
+        self.state_name = arbiter_state_name(name)
         self._consensus: dict | None = None
         self._opportunities: list[dict] = []
         self._evaluations: dict = {}  # (symbol, ts, detection_type) -> evaluated
@@ -73,6 +87,45 @@ class ArbiterAgent(Agent):
         self._positions: dict[str, tuple[float, float]] = {}
         self._positions_known = False
         self.last_decision: dict | None = None
+        if store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def save(self, run_id: str = "") -> None:
+        """Only the position view survives: every other cache is rebuilt
+        from the next tick's messages. Without ``_positions`` a relayed
+        ARBITER would not know a position opened before the restart and
+        could decide a second BUY on the same symbol (SURVIVOR would
+        still veto it on exposure — this is the advisory layer, but a
+        relay must not change the decisions the system makes)."""
+        if self.store is None:
+            return
+        self.store.save_state(
+            self.state_name, ARBITER_STATE_VERSION,
+            json.dumps({"version": ARBITER_STATE_VERSION,
+                        "positions": {s: [n, ots]
+                                      for s, (n, ots) in self._positions.items()},
+                        "positions_known": self._positions_known}), run_id)
+
+    def _load(self) -> None:
+        rec = self.store.load_state(self.state_name,
+                                    expected_version=ARBITER_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != ARBITER_STATE_VERSION:
+                return
+            self._positions = {s: (float(n), float(ots))
+                               for s, (n, ots) in
+                               (d.get("positions") or {}).items()}
+            self._positions_known = bool(d.get("positions_known", False))
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("arbiter: stored payload unusable (%s); starting fresh", e)
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
 
     # ------------------------------------------------------------ inputs
     async def on_message(self, msg) -> None:

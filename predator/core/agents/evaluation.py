@@ -177,6 +177,22 @@ class OutcomeStore:
     def n_resolved(self) -> int:
         return len(self.resolved)
 
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def state_dict(self) -> dict:
+        return {"version": 1, "horizon_ticks": self.horizon_ticks,
+                "tp_bps": self.tp_bps, "sl_bps": self.sl_bps,
+                "pending": list(self._pending),
+                "resolved": list(self.resolved)}
+
+    @classmethod
+    def from_state(cls, d: dict) -> "OutcomeStore":
+        obj = cls(horizon_ticks=d.get("horizon_ticks", 30),
+                  tp_bps=d.get("tp_bps", TP_BPS),
+                  sl_bps=d.get("sl_bps", SL_BPS))
+        obj._pending = [dict(r) for r in d.get("pending", [])]
+        obj.resolved = [dict(r) for r in d.get("resolved", [])]
+        return obj
+
     def summary(self) -> dict:
         """Empirical excursion statistics, or insufficient-history."""
         n = len(self.resolved)
@@ -340,3 +356,31 @@ class Evaluator:
         rep["platt_version"] = self.platt.version
         rep["platt_a_b"] = [round(self.platt.a, 3), round(self.platt.b, 3)]
         return rep
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def state_dict(self) -> dict:
+        """Outcome store + Platt recalibrator + calibration pairs: the
+        EVALUATOR's learned state. Pending (unresolved) outcomes are
+        part of it — dropping them at a relay would lose the MAE/MFE
+        history of candidates evaluated just before the restart."""
+        return {"version": 1, "tp_bps": self.tp_bps, "sl_bps": self.sl_bps,
+                "qty": self.qty,
+                "horizon_ticks": self.outcomes.horizon_ticks,
+                "outcomes": self.outcomes.state_dict(),
+                "platt": self.platt.state_dict(),
+                "calibration_pairs": [list(p)
+                                      for p in self._calibration_pairs]}
+
+    @classmethod
+    def from_state(cls, d: dict, cfg: Config | None = None) -> "Evaluator":
+        obj = cls(cfg=cfg, tp_bps=d.get("tp_bps", TP_BPS),
+                  sl_bps=d.get("sl_bps", SL_BPS), qty=d.get("qty", 0.1),
+                  horizon_ticks=d.get("horizon_ticks", 30))
+        if d.get("outcomes") is not None:
+            obj.outcomes = OutcomeStore.from_state(d["outcomes"])
+        if d.get("platt") is not None:
+            from ..calibration import Platt
+            obj.platt = Platt.from_state(d["platt"])
+        obj._calibration_pairs = [(float(p), int(y))
+                                  for p, y in d.get("calibration_pairs", [])]
+        return obj

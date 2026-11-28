@@ -15,26 +15,62 @@ The engine is owned ONLY here — PREDICTOR never steps a model, it only
 selects among QUANT's forecasts. Regime input to the engine is the
 previous tick's regime (the engine cannot see the future); the regime
 engine itself is fed from the tick + the LPI's latest flow features.
+
+Stage 8 — persistence + data_ok gating:
+- The multi-horizon engine + regime engine are loaded from the Stage 1
+  state store at construction (``core_mh_<name>`` / ``core_regime_<name>``)
+  and saved on ``stop()`` (and by the runtime's periodic save), so a
+  6 h relay restart resumes the learned state instead of re-warming
+  from zero. ``_prev_mid`` (the regime vector's previous mid) is saved
+  alongside (``core_quant_<name>``) — without it the first post-restart
+  regime vector differs from the uninterrupted run's.
+- ``market.feed_health``: when RADAR reports this symbol's feed NOT
+  ``data_ok``, every head is forced observe-only through the Stage 3
+  monitor path (``CalibrationMonitor.force_observe_only``) — the engine
+  keeps learning on whatever ticks arrive, but no forecast from it can
+  become a tradeable consensus while the feed is down. When the feed
+  recovers the forced demotion is lifted (the skill-based demotion and
+  the trust gate still apply). A feed that is down normally delivers no
+  ticks at all; the gate covers the stale-data case (ticks arriving
+  while the feed is flagged down) and is the second line behind
+  SURVIVOR's feed-outage halt.
 """
 from __future__ import annotations
 
+import json
+import logging
+
 from ..horizons import MultiHorizonLPI
+from ..persistence import (load_multi_horizon, load_regime,
+                           save_multi_horizon, save_regime)
 from ..regime import RegimeEngine, vec_from_tick
 from ..types import Tick
 from .base import Agent
-from .messages import (TOPIC_FORECAST, TOPIC_MONITOR, TOPIC_REGIME,
-                       TOPIC_SNAPSHOT)
+from .messages import (TOPIC_FEED_HEALTH, TOPIC_FORECAST, TOPIC_MONITOR,
+                       TOPIC_REGIME, TOPIC_SNAPSHOT)
+
+log = logging.getLogger("predator.agents.quant")
+
+QUANT_STATE_VERSION = 1
+
+
+def quant_state_name(name: str) -> str:
+    return f"core_quant_{name}"
 
 
 class QuantAgent(Agent):
     name = "quant"
-    topics = (TOPIC_SNAPSHOT,)
+    topics = (TOPIC_SNAPSHOT, TOPIC_FEED_HEALTH)
 
     def __init__(self, bus=None, symbol: str = "BTCUSDT", horizons=None,
                  warmup_labels: int = 500, use_perps: bool = False,
-                 regime_min_samples: int = 2000, timeout_s: float = 5.0):
+                 regime_min_samples: int = 2000, timeout_s: float = 5.0,
+                 store=None, name: str = "default"):
         super().__init__(bus, timeout_s=timeout_s)
         self.symbol = symbol.upper()
+        self.store = store
+        self._persist_name = name
+        self.state_name = quant_state_name(name)
         self.engine = MultiHorizonLPI(self.symbol, horizons=horizons,
                                       warmup_labels=warmup_labels,
                                       use_perps=use_perps)
@@ -42,8 +78,85 @@ class QuantAgent(Agent):
         self._prev_mid: float | None = None
         self.last_forecasts: dict = {}
         self.last_regime: tuple = ("UNKNOWN", 0.0)
+        self.feed_ok: bool = True  # latest RADAR verdict for this symbol
+        if store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def save(self, run_id: str = "") -> None:
+        if self.store is None:
+            return
+        save_multi_horizon(self.store, self._persist_name,
+                           self.engine, run_id)
+        save_regime(self.store, self._persist_name,
+                    self.regime, run_id)
+        self.store.save_state(self.state_name, QUANT_STATE_VERSION,
+                              json.dumps({"version": QUANT_STATE_VERSION,
+                                          "prev_mid": self._prev_mid,
+                                          "feed_ok": self.feed_ok,
+                                          "last_regime": list(self.last_regime)}),
+                              run_id)
+
+    def _load(self) -> None:
+        name = self._persist_name
+        mh = load_multi_horizon(self.store, name)
+        if mh is not None:
+            self.engine = mh
+        rg = load_regime(self.store, name)
+        if rg is not None:
+            self.regime = rg
+        rec = self.store.load_state(self.state_name,
+                                    expected_version=QUANT_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != QUANT_STATE_VERSION:
+                return
+            self._prev_mid = d.get("prev_mid")
+            self.feed_ok = bool(d.get("feed_ok", True))
+            lr = d.get("last_regime")
+            if lr is not None:
+                # The regime context of the first post-restart forecast:
+                # without it the evidence / invalidation lines of that
+                # one forecast differ from the uninterrupted run.
+                self.last_regime = (str(lr[0]), float(lr[1]))
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("quant: stored payload unusable (%s); starting fresh", e)
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
+
+    def close(self) -> None:
+        self.regime.close()
+
+    # ------------------------------------------------------------ data_ok gate (Stage 8)
+    def _apply_feed_health(self, data_ok: bool, reason: str = "") -> None:
+        """Force / lift observe-only on every head from a feed verdict."""
+        if data_ok and not self.feed_ok:
+            self.feed_ok = True
+            for mon in self.engine.monitors.values():
+                mon.clear_forced_observe_only()
+            log.info("quant %s: feed recovered — forced observe-only lifted",
+                     self.symbol)
+        elif not data_ok and self.feed_ok:
+            self.feed_ok = False
+            for mon in self.engine.monitors.values():
+                mon.force_observe_only(reason or "feed down (data_ok=False)")
+            log.warning("quant %s: feed down — all heads forced observe-only",
+                        self.symbol)
 
     async def on_message(self, msg) -> None:
+        if msg.topic == TOPIC_FEED_HEALTH:
+            feeds = (msg.payload or {}).get("feeds") or {}
+            feed = feeds.get(self.symbol)
+            if feed is not None:
+                self._apply_feed_health(
+                    bool(feed.get("data_ok", True)),
+                    reason=(f"feed down (staleness "
+                            f"{feed.get('staleness_s', '?')}s)"))
+            return
         if msg.topic != TOPIC_SNAPSHOT:
             return
         p = msg.payload
@@ -72,6 +185,3 @@ class QuantAgent(Agent):
                                  "regime": list(self.last_regime),
                                  "mode": self.regime.mode},
                   ts=float(p["ts"]), correlation_id=msg.correlation_id)
-
-    def close(self) -> None:
-        self.regime.close()

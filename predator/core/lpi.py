@@ -39,9 +39,11 @@ Changes vs v0 (each with its evidence, see AUDIT.md Stage 2):
   (raw_p, cal_p, y); ``brier_skill`` reports Brier(raw), Brier(cal) and
   Brier skill vs the empirical base rate on the resolved set.
 - PERSISTENCE: ``state_dict`` / ``from_state`` cover the logit, both EWZ
-  normalizers, the calibrator, the Hawkes/CUSUM state and the counters
-  (audit F-03). The pending queue is transient by design and is NOT saved:
-  labels in flight at shutdown are lost, bounded by ``horizon`` ticks.
+  normalizers, the calibrator, the Hawkes/CUSUM state, the counters, the
+  ``resolved`` matured-label history and the ``pending`` in-flight
+  forecasts (audit F-03; Stage 8: ``resolved`` and ``pending`` are both
+  saved so a relayed run's skill table — and report — equals an
+  uninterrupted run's; Stage 3's "pending is transient" is superseded).
 
 Feature definitions (all causal — computed only from ticks with ts <= t):
   [0] flow   — z-score of the windowed net aggressive flow (buy - sell vol).
@@ -381,6 +383,17 @@ class LPI:
         # The rolling windows are part of the state: features() sums them,
         # so a restored LPI without them would mispredict for the first
         # `window` ticks and its EWZ normalizers would then diverge.
+        # `resolved` (matured labels) is saved too: brier_skill() reads it,
+        # so without it the skill table restarts at n=0 after a relay and
+        # a relayed run's report diverges from an uninterrupted run (Stage 8
+        # relay proof). `pending` (in-flight forecasts) is saved as well,
+        # for the same reason: without it the labels maturing just after a
+        # relay boundary are lost and the skill table comes back short by
+        # exactly the horizon (measured: very_short n=60 vs 90). Stage 3
+        # called pending "transient by design"; Stage 8's relay-exactness
+        # supersedes that — the loss was bounded but the report was not
+        # identical. Both deques are bounded (pending <= horizon entries
+        # per head, resolved <= 5000) so the payload stays small.
         return {"version": 1, "horizon": self.h, "window": self.win,
                 "warmup_labels": self.warmup_labels,
                 "use_hawkes": self.use_hawkes, "use_cusum": self.use_cusum,
@@ -388,6 +401,9 @@ class LPI:
                 "fit_intercept": self.fit_intercept,
                 "n_learned": self.n_learned,
                 "mids": list(self.mids), "flows": list(self.flows),
+                "resolved": [list(t) for t in self.resolved],
+                "pending": [[ts, list(x), raw, mid]
+                            for ts, x, raw, mid in self.pending],
                 "model": self.model.state_dict(),
                 "zf": self.zf.state_dict(), "zr": self.zr.state_dict(),
                 "cal": self.cal.state_dict(),
@@ -404,6 +420,12 @@ class LPI:
         obj.n_learned = d["n_learned"]
         obj.mids = deque(d.get("mids", []), maxlen=obj.win + 1)
         obj.flows = deque(d.get("flows", []), maxlen=obj.win)
+        obj.resolved = deque(
+            [tuple(float(v) for v in t) for t in d.get("resolved", [])],
+            maxlen=5000)
+        obj.pending = deque(
+            [(float(ts), [float(v) for v in x], float(raw), float(mid))
+             for ts, x, raw, mid in d.get("pending", [])])
         obj.model = OnlineLogit.from_state(d["model"])
         obj.zf = EWZ.from_state(d["zf"])
         obj.zr = EWZ.from_state(d["zr"])

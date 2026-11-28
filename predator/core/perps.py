@@ -263,3 +263,19 @@ class PerpsFeed:
     def stats(self):
         return {"events": self.n_events, "counts": dict(self.counts),
                 "available": {s: st.n_available for s, st in self.states.items()}}
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def state_dict(self):
+        return {"version": 1,
+                "states": {s: st.state_dict() for s, st in self.states.items()},
+                "counts": dict(self.counts), "n_events": self.n_events}
+
+    @classmethod
+    def from_state(cls, d, symbols=("BTCUSDT", "ETHUSDT", "SOLUSDT")):
+        obj = cls(symbols=symbols)
+        for s, sd in (d.get("states") or {}).items():
+            if s in obj.states:
+                obj.states[s] = PerpsState.from_state(sd)
+        obj.counts.update(d.get("counts", {}))
+        obj.n_events = int(d.get("n_events", 0))
+        return obj

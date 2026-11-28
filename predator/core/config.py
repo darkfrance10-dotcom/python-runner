@@ -45,6 +45,10 @@ class Config:
     # horizons before the decision waits (models disagree too much).
     error_halt_threshold: int = 5    # consecutive errors -> emergency halt
     feed_stale_halt_s: float = 60.0  # feed staleness beyond this -> halt
+    gtc_ttl_s: float = 30.0  # Stage 8 — GTC working-order time to live,
+    # seconds of EVENT time from the decision tick (v1 had the same 30 s
+    # TTL). A resting GTC limit older than this is cancelled by the
+    # runtime and can never fill after expiry.
 
     def __post_init__(self):
         if self.trading_mode != "PAPER" or self.live_trading_enabled:
@@ -59,6 +63,8 @@ class Config:
             raise ValueError("Config.min_fill_fraction must be in (0, 1]")
         if self.error_halt_threshold < 1 or self.feed_stale_halt_s <= 0:
             raise ValueError("Config.error_halt_threshold / feed_stale_halt_s invalid")
+        if self.gtc_ttl_s <= 0:
+            raise ValueError("Config.gtc_ttl_s must be > 0")
         if self.maker_fee < 0 or self.taker_fee < 0 or self.impact_kappa_bps < 0:
             raise ValueError("Config.maker_fee / taker_fee / impact_kappa_bps must be >= 0")
         if not 0.0 < self.twap_participation <= 1.0:

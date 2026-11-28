@@ -47,9 +47,11 @@ in this module.
 from __future__ import annotations
 
 import itertools
+import json
+import logging
 
 from ..config import Config
-from ..execution import PaperAccount
+from ..execution import PaperAccount, Position
 from ..execution_engine import (BookView, ExecutionEngine, Order,
                                 WorkingOrder, split_twap)
 from ..types import Tick
@@ -57,7 +59,13 @@ from .base import Agent
 from .messages import (TOPIC_APPROVED, TOPIC_EQUITY, TOPIC_FILL,
                        TOPIC_FUNDING, TOPIC_SNAPSHOT)
 
-_ORDER_SEQ = itertools.count(1)
+log = logging.getLogger("predator.agents.execution")
+
+EXECUTION_STATE_VERSION = 1
+
+
+def execution_state_name(name: str) -> str:
+    return f"core_execution_{name}"
 
 
 class ExecutionAgent(Agent):
@@ -66,10 +74,13 @@ class ExecutionAgent(Agent):
 
     def __init__(self, bus=None, cfg: Config | None = None,
                  tp_bps: float = 40.0, sl_bps: float = 25.0, timeout_s: float = 5.0,
-                 engine: ExecutionEngine | None = None):
+                 engine: ExecutionEngine | None = None,
+                 store=None, name: str = "default"):
         super().__init__(bus, timeout_s=timeout_s)
         self.cfg = cfg or Config()
         self.tp_bps, self.sl_bps = tp_bps, sl_bps
+        self.store = store
+        self.state_name = execution_state_name(name)
         self.acct = PaperAccount(self.cfg.initial_capital, self.cfg.taker_fee)
         self.engine = engine or ExecutionEngine(
             taker_fee=self.cfg.taker_fee, maker_fee=self.cfg.maker_fee,
@@ -80,6 +91,140 @@ class ExecutionAgent(Agent):
         self.rejected_forgeries = 0
         self.fills: list[dict] = []
         self.funding_payments: list[dict] = []
+        # Per-agent order sequence (was a module global in Stage 7): the
+        # counter is part of the persisted state, so a relayed runtime
+        # never reuses an order id issued before the restart.
+        self._order_seq = itertools.count(1)
+        if store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def state_dict(self) -> dict:
+        pos = self.acct.pos
+        working = None
+        if self._working is not None:
+            w, o = self._working, self._working.order
+            working = {"order": {
+                "order_id": o.order_id, "symbol": o.symbol, "side": o.side,
+                "qty": o.qty, "order_type": o.order_type,
+                "limit_price": o.limit_price, "tif": o.tif,
+                "decision_ts": o.decision_ts,
+                "latency_ticks": o.latency_ticks,
+                "twap_slices": o.twap_slices,
+                "max_participation": o.max_participation},
+                "filled": w.filled, "queue_ahead": w.queue_ahead,
+                "rested": w.rested, "rested_reported": w.rested_reported,
+                "twap_child": w.twap_child,
+                "twap_rollover": w.twap_rollover,
+                "twap_slices": list(w.twap_slices), "status": w.status}
+        return {"version": EXECUTION_STATE_VERSION,
+                "cash": self.acct.cash, "fees_paid": self.acct.fees_paid,
+                "equity": self.acct.equity, "peak": self.acct.peak,
+                "position": (None if pos is None else {
+                    "side": pos.side, "qty": pos.qty, "entry": pos.entry,
+                    "stop": pos.stop, "target": pos.target,
+                    "open_ts": pos.open_ts}),
+                "ledger": list(self.acct.ledger),
+                "funding_payments": list(self.funding_payments),
+                "funding_total_paid": self.engine.funding.total_paid,
+                "funding_unavailable": self.engine.funding.unavailable,
+                "funding_payments_log": list(self.engine.funding.payments),
+                "working": working,
+                "impact_window": dict(self.engine._impact),
+                "fills": list(self.fills),
+                "next_order_seq": self._next_order_seq(),
+                "rejected_forgeries": self.rejected_forgeries}
+
+    def _next_order_seq(self) -> int:
+        """Peek the next order number without consuming it: the counter
+        itself is an itertools.count, so scan the issued ids instead."""
+        n = 0
+        for f in self.fills:
+            oid = str(f.get("order_id", ""))
+            if oid.startswith("ord-"):
+                try:
+                    n = max(n, int(oid.split("-", 1)[1]))
+                except ValueError:
+                    pass
+        if self._working is not None:
+            oid = self._working.order.order_id
+            if oid.startswith("ord-"):
+                try:
+                    n = max(n, int(oid.split("-", 1)[1]))
+                except ValueError:
+                    pass
+        return n + 1
+
+    def save(self, run_id: str = "") -> None:
+        if self.store is None:
+            return
+        self.store.save_state(self.state_name, EXECUTION_STATE_VERSION,
+                              json.dumps(self.state_dict()), run_id)
+
+    def _load(self) -> None:
+        rec = self.store.load_state(self.state_name,
+                                    expected_version=EXECUTION_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != EXECUTION_STATE_VERSION:
+                log.warning("execution: stored version %s, expected %s; ignoring",
+                            d.get("version"), EXECUTION_STATE_VERSION)
+                return
+            self.acct.cash = float(d["cash"])
+            self.acct.fees_paid = float(d["fees_paid"])
+            self.acct.equity = float(d["equity"])
+            self.acct.peak = float(d["peak"])
+            pos = d.get("position")
+            self.acct.pos = (None if pos is None else Position(
+                side=int(pos["side"]), qty=float(pos["qty"]),
+                entry=float(pos["entry"]), stop=float(pos["stop"]),
+                target=float(pos["target"]), open_ts=int(pos["open_ts"])))
+            self.acct.ledger = list(d.get("ledger", []))
+            self.funding_payments = list(d.get("funding_payments", []))
+            self.engine.funding.payments = list(
+                d.get("funding_payments_log", d.get("funding_payments", [])))
+            self.engine.funding.total_paid = float(
+                d.get("funding_total_paid", 0.0))
+            self.engine.funding.unavailable = int(
+                d.get("funding_unavailable", 0))
+            w = d.get("working")
+            if w is not None:
+                od = w["order"]
+                order = Order(order_id=str(od["order_id"]),
+                              symbol=str(od["symbol"]), side=int(od["side"]),
+                              qty=float(od["qty"]),
+                              order_type=str(od["order_type"]),
+                              limit_price=(None if od["limit_price"] is None
+                                           else float(od["limit_price"])),
+                              tif=str(od["tif"]),
+                              decision_ts=float(od["decision_ts"]),
+                              latency_ticks=int(od["latency_ticks"]),
+                              twap_slices=int(od["twap_slices"]),
+                              max_participation=float(od["max_participation"]))
+                self._working = WorkingOrder(
+                    order=order, filled=float(w["filled"]),
+                    queue_ahead=float(w["queue_ahead"]),
+                    rested=bool(w["rested"]),
+                    rested_reported=bool(w["rested_reported"]),
+                    twap_child=int(w["twap_child"]),
+                    twap_rollover=float(w["twap_rollover"]),
+                    twap_slices=list(w["twap_slices"]),
+                    status=str(w["status"]))
+            self.engine._impact = {str(k): float(v)
+                                   for k, v in d.get("impact_window", {}).items()}
+            self.fills = list(d.get("fills", []))
+            self.rejected_forgeries = int(d.get("rejected_forgeries", 0))
+            self._order_seq = itertools.count(
+                max(1, int(d.get("next_order_seq", 1))))
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("execution: stored payload unusable (%s); starting fresh", e)
+            self._working = None
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
 
     # ------------------------------------------------------------ helpers
     def _stop_target(self, side: int, entry: float) -> tuple[float, float]:
@@ -91,6 +236,10 @@ class ExecutionAgent(Agent):
         d = fill.to_dict()
         d["symbol"] = symbol
         self.fills.append(d)
+        # Durability (Stage 8): every fill is a ledger event — persist
+        # immediately, so a relay restart never loses a fill that the
+        # bus already delivered to SURVIVOR / ARBITER.
+        self.save()
         if self.bus is not None:
             self.emit(TOPIC_FILL, d, ts=float(fill.ts),
                       correlation_id=correlation_id)
@@ -127,6 +276,7 @@ class ExecutionAgent(Agent):
         self.funding_payments.append(rec)
         if rec["payment"]:
             self.acct.cash -= rec["payment"]
+        self.save()
         return rec
 
     # ------------------------------------------------------------ messages
@@ -152,7 +302,7 @@ class ExecutionAgent(Agent):
                 if str(p.get("execution", "immediate")) == "twap" \
                 and otype == "market" else 1
             order = Order(
-                order_id=f"ord-{next(_ORDER_SEQ)}",
+                order_id=f"ord-{next(self._order_seq)}",
                 symbol=str(p.get("symbol", "BTCUSDT")),
                 side=int(p["side"]), qty=float(p["qty"]),
                 order_type=otype,
@@ -180,6 +330,23 @@ class ExecutionAgent(Agent):
         symbol = str(p.get("symbol", "BTCUSDT"))
         book = BookView(ts=float(tick.ts), bids=tick.bids, asks=tick.asks,
                         buy_vol=tick.buy_vol, sell_vol=tick.sell_vol)
+        # 0) GTC expiry (Stage 8 — v1's 30 s TTL, Config.gtc_ttl_s): a
+        # resting GTC limit older than the TTL is CANCELLED on this tick
+        # and can never fill afterwards — not on this tick, not on a
+        # later trade-through. Checked BEFORE execution, on event time.
+        if (self._working is not None
+                and self._working.order.order_type == "limit"
+                and self._working.order.tif == "GTC"
+                and tick.ts - self._working.order.decision_ts > self.cfg.gtc_ttl_s):
+            order = self._working.order
+            fill = self.engine.empty_fill(
+                order, book, "CANCELLED",
+                remaining=self._working.remaining,
+                note=(f"GTC expired after {self.cfg.gtc_ttl_s:g}s "
+                      f"(decision ts {order.decision_ts:g}, tick {tick.ts}) "
+                      f"— cancelled, never fills after expiry"))
+            self._emit_fill(fill, symbol, msg.correlation_id)
+            self._finish_working()
         # 1) execute the working order on THIS tick's book — only once
         # the latency gate has passed (tick.ts >= arrival_ts).
         if self._working is not None and tick.ts >= self._working.order.arrival_ts:
@@ -219,6 +386,7 @@ class ExecutionAgent(Agent):
                         "pnl": self.acct.ledger[-1]["pnl"] if self.acct.ledger else 0.0,
                         "note": ""}
                 self.fills.append(fill)
+                self.save()
                 if self.bus is not None:
                     self.emit(TOPIC_FILL, fill, ts=float(tick.ts),
                               correlation_id=msg.correlation_id)

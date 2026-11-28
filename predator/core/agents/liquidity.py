@@ -26,18 +26,61 @@ scope, full cancel tracking is Stage 5.
 """
 from __future__ import annotations
 
+import json
+import logging
+
 from .base import Agent
 from .messages import TOPIC_LIQUIDITY, TOPIC_SNAPSHOT
+
+log = logging.getLogger("predator.agents.liquidity")
+
+LIQUIDITY_STATE_VERSION = 1
+
+
+def liquidity_state_name(name: str) -> str:
+    return f"core_liquidity_{name}"
 
 
 class LiquidityAgent(Agent):
     name = "liquidity"
     topics = (TOPIC_SNAPSHOT,)
 
-    def __init__(self, bus=None, timeout_s: float = 5.0):
+    def __init__(self, bus=None, timeout_s: float = 5.0,
+                 store=None, name: str = "default"):
         super().__init__(bus, timeout_s=timeout_s)
+        self.store = store
+        self.state_name = liquidity_state_name(name)
         self._prev: dict[str, dict] = {}
         self.last_state: dict[str, dict] = {}
+        if store is not None:
+            self._load()
+
+    # ------------------------------------------------------------ persistence (Stage 8)
+    def save(self, run_id: str = "") -> None:
+        """Only ``_prev`` affects future outputs (the depth-delta proxy
+        of the first post-restart tick); ``last_state`` is diagnostic."""
+        if self.store is None:
+            return
+        self.store.save_state(self.state_name, LIQUIDITY_STATE_VERSION,
+                              json.dumps({"version": LIQUIDITY_STATE_VERSION,
+                                          "prev": self._prev}), run_id)
+
+    def _load(self) -> None:
+        rec = self.store.load_state(self.state_name,
+                                    expected_version=LIQUIDITY_STATE_VERSION)
+        if rec is None:
+            return
+        try:
+            d = rec.payload_json()
+            if d.get("version") != LIQUIDITY_STATE_VERSION:
+                return
+            self._prev = {s: dict(v) for s, v in (d.get("prev") or {}).items()}
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            log.warning("liquidity: stored payload unusable (%s); starting fresh", e)
+
+    async def stop(self) -> None:
+        self.save()
+        await super().stop()
 
     async def on_message(self, msg) -> None:
         if msg.topic != TOPIC_SNAPSHOT:
