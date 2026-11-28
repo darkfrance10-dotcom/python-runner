@@ -30,7 +30,8 @@ async def raw_ws_probe(adapter, symbol: str) -> None:
         sub = {"op": "subscribe", "args": [
             {"channel": c, "instId": inst} for c in
             ("trades", "books5", "tickers", "funding-rate",
-             "open-interest", "liquidation-orders", "mark-price")]}
+             "open-interest", "mark-price")]}
+        sub["args"].append({"channel": "liquidation-orders", "instType": "SWAP"})
     try:
         async with asyncio.timeout(12):
             async with websockets.connect(url, open_timeout=10) as ws:

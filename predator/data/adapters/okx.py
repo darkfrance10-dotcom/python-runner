@@ -3,7 +3,8 @@
 Probe verdict (GitHub Actions runner, run 46155771441):
 - REST www.okx.com: HTTP 200 on tickers (227 ms), books (183 ms),
   funding-rate (144 ms). Fully reachable from US runners.
-- WS ws.okx.com:8443/ws/v5/public: OK (575 ms, trade received).
+- WS ws.okx.com:443/ws/v5/public: OK (575 ms on :8443 in the probe; OKX
+  announced :8443's retirement on 28 Nov 2026 — the adapter uses :443).
 
 OKX is the only venue where the full perps set (funding, OI, mark price,
 liquidations, klines) is reachable from a runner, so it is the primary
@@ -23,7 +24,7 @@ from typing import AsyncIterator
 from data.adapters.base import ExchangeAdapter, AdapterUnavailable
 from data.types import BookUpdate, Funding, Kline, Liquidation, MarkPrice, OpenInterest, Trade
 
-_WS = "wss://ws.okx.com:8443/ws/v5/public"
+_WS = "wss://ws.okx.com:443/ws/v5/public"  # 8443 is being retired (OKX notice, 28 Nov 2026)
 _REST = "https://www.okx.com"
 
 
@@ -87,12 +88,16 @@ class OkxAdapter(ExchangeAdapter):
                                 float(d["oi"]))
         if channel == "liquidation-orders":
             d = data[0]
-            det = (d.get("details") or [{}])[0]
-            side = det.get("side", "")
+            # instId lives on the data row here (the subscribe uses instType).
+            inst = d.get("instId") or inst
+            sym = inst.replace("-", "").replace("SWAP", "")
+            det = d.get("details", [{}])[0] if isinstance(d.get("details"), list) else {}
+            side = det.get("side") or d.get("side", "")
+            px = det.get("bkPx") or det.get("px") or d.get("bkPx") or d.get("px") or 0
+            sz = det.get("sz") or d.get("sz") or 0
             return Liquidation("okx", sym, int(d["ts"]) / 1000, now,
                                "long" if side == "buy" else "short",
-                               float(det.get("bkPx") or det.get("px") or 0),
-                               float(det.get("sz") or 0))
+                               float(px), float(sz))
         if channel == "mark-price":
             d = data[0]
             return MarkPrice("okx", sym, int(d["ts"]) / 1000, now,
@@ -107,9 +112,13 @@ class OkxAdapter(ExchangeAdapter):
     # ----------------------------------------------------------------- WS
     async def stream(self, symbol: str) -> AsyncIterator[object]:
         inst = self.to_exchange_symbol(symbol)
+        # NOTE: liquidation-orders subscribes by instType, NOT instId —
+        # OKX rejects {"channel":"liquidation-orders","instId":...} with
+        # "doesn't exist" (proven live, run 46158756805).
         args = [{"channel": c, "instId": inst} for c in
                 ("trades", "books5", "tickers", "funding-rate",
-                 "open-interest", "liquidation-orders", "mark-price")]
+                 "open-interest", "mark-price")]
+        args.append({"channel": "liquidation-orders", "instType": "SWAP"})
         sub = {"op": "subscribe", "args": args}
         async for raw in self._ws_messages(self.ws_url, sub):
             try:
@@ -180,10 +189,12 @@ class OkxAdapter(ExchangeAdapter):
         now = time.time()
         out = []
         for row in j["data"]:
-            det = (row.get("details") or [{}])[0]
+            det = row.get("details", [{}])[0] if isinstance(row.get("details"), list) else {}
+            side = det.get("side") or row.get("side", "")
+            px = det.get("bkPx") or det.get("px") or row.get("bkPx") or row.get("px") or 0
+            sz = det.get("sz") or row.get("sz") or 0
             out.append(Liquidation(self.name, symbol.upper(),
                                    int(row["ts"]) / 1000, now,
-                                   "long" if det.get("side") == "buy" else "short",
-                                   float(det.get("bkPx") or det.get("px") or 0),
-                                   float(det.get("sz") or 0)))
+                                   "long" if side == "buy" else "short",
+                                   float(px), float(sz)))
         return out

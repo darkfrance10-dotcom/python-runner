@@ -185,6 +185,10 @@ OKX_FUNDING = json.dumps({
     "arg": {"channel": "funding-rate", "instId": "BTC-USDT-SWAP"},
     "data": [{"instId": "BTC-USDT-SWAP", "fundingRate": "0.0000572870688324",
               "fundingTime": "1795881600000", "ts": "1795876777911"}]})
+OKX_LIQ = json.dumps({
+    "arg": {"channel": "liquidation-orders", "instType": "SWAP"},
+    "data": [{"instId": "BTC-USDT-SWAP", "side": "buy", "sz": "1.5",
+              "bkPx": "59300.0", "ts": "1795876777911"}]})
 
 
 async def collect_stream(adapter, symbol):
@@ -255,20 +259,24 @@ async def test_rejected_subscribe_fails_loud_not_silent():
 
 @pytest.mark.asyncio
 async def test_okx_parses_trade_book_funding_and_symbol_mapping():
-    ws = make_ws_connect([OKX_TRADE, OKX_BOOK_SNAP, OKX_BOOK_OK, OKX_FUNDING])
+    ws = make_ws_connect([OKX_TRADE, OKX_BOOK_SNAP, OKX_BOOK_OK, OKX_FUNDING, OKX_LIQ])
     ad = OkxAdapter(["BTCUSDT"], ws_connect=ws)
     assert ad.to_exchange_symbol("BTCUSDT") == "BTC-USDT-SWAP"
     assert ad.from_exchange_symbol("BTC-USDT-SWAP") == "BTCUSDT"
     evs = await collect_stream(ad, "BTCUSDT")
-    assert len(evs) == 4
-    t, snap, upd, f = evs
+    assert len(evs) == 5
+    t, snap, upd, f, liq = evs
     assert isinstance(t, Trade) and t.aggressor_sell is True  # side=sell
     assert t.trade_id == "3145851859" and t.price == 59388.4
     assert snap.is_snapshot and snap.seq == 100 and snap.prev_seq == 99
     assert upd.seq == 101 and upd.prev_seq == 100 and not upd.is_snapshot
     assert isinstance(f, Funding) and f.rate == pytest.approx(0.0000572870688324)
+    # Liquidation row carries its own instId (subscribe uses instType).
+    assert isinstance(liq, Liquidation) and liq.symbol == "BTCUSDT"
+    assert liq.side == "long" and liq.price == 59300.0 and liq.qty == 1.5
     sub = json.loads(ws.state["ws"].sent[0])
     assert {"channel": "books5", "instId": "BTC-USDT-SWAP"} in sub["args"]
+    assert {"channel": "liquidation-orders", "instType": "SWAP"} in sub["args"]
 
 
 @pytest.mark.asyncio

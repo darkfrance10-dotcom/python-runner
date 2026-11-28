@@ -31,7 +31,7 @@ WS = [
      "wss://stream.bybit.com/v5/public/linear",
      {"op": "subscribe", "args": ["publicTrade.BTCUSDT", "orderbook.1.BTCUSDT"]}),
     ("okx public trades+books",
-     "wss://ws.okx.com:8443/ws/v5/public",
+     "wss://ws.okx.com:443/ws/v5/public",
      {"op": "subscribe", "args": [{"channel": "trades", "instId": "BTC-USDT-SWAP"},
                                    {"channel": "books", "instId": "BTC-USDT-SWAP"}]}),
     ("binance-vision spot aggTrade (control)",
