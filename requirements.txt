@@ -1,0 +1,2 @@
+# Dépendances de ton script (une par ligne). Vide = que la stdlib.
+requests==2.32.3
