@@ -9,6 +9,8 @@ on:
     branches: [predator-v2]
     paths:
       - predator/probe_exchanges.py
+      - predator/live_check_adapters.py
+      - predator/data/**
       - .github/workflows/probe-exchanges.yml
 
 jobs:
@@ -34,3 +36,21 @@ jobs:
         with:
           name: probe-exchanges-results
           path: predator/probe_exchanges_results.json
+
+  live-adapters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: probe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: predator-v2
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install websockets>=12 aiohttp>=3.9
+
+      - name: Live adapter check (real OKX/Bybit payloads)
+        run: cd predator && python live_check_adapters.py

@@ -1,4 +1,5 @@
 import asyncio, os, re, glob, pytest
+from pathlib import Path
 from engine.events import Event
 from engine.market_data import Recorder, replay
 from engine.portfolio import Portfolio, Fill
@@ -14,11 +15,15 @@ from telegram_ui.notifications import Notifier
 
 def test_no_real_order_endpoints_anywhere():
     bad = ("api/v3/order", "fapi/v1/order", "create_order", "newOrder", "createOrder", "X-MBX-APIKEY", "hmac")
-    for p in glob.glob("**/*.py", recursive=True):
-        if p.startswith("tests/"):
+    # Glob anchored on the predator/ package dir, not on the pytest cwd
+    # (audit F-16); skip the tests/ tree so the test never matches its own
+    # forbidden-string literal.
+    root = Path(__file__).resolve().parent.parent
+    for p in sorted(root.rglob("*.py")):
+        if "tests" in p.relative_to(root).parts:
             continue
-        src = open(p).read()
-        assert not any(b in src for b in bad), (p, "references a real order API")
+        src = p.read_text()
+        assert not any(b in src for b in bad), (str(p), "references a real order API")
 
 def test_recorder_replay_roundtrip(tmp_path):
     ev = synth_events(20, seed=1)

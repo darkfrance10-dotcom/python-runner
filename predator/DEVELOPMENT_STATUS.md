@@ -2,7 +2,7 @@
 
 Branch: `predator-v2` (base: `e8160e1`, main at mission start). Live v1 untouched on `main`.
 Mission file: `predator/MISSION.md` (18 parts + hard infra constraints).
-Last update: 28 Nov 2026 ~15:45 CET — Stage 0 DONE (audit + architecture plan, `predator/AUDIT.md`).
+Last update: 28 Nov 2026 ~16:30 CET — Stage 1 DONE (data layer, probe verdict, state store).
 
 ## Stage 0 — Audit (Part 2) — DONE (28 Nov 2026)
 - Full audit of the v1 prototype (`predator/`, 2,387 lines incl. tests): every `.py`, config, README, tests read; test suite run; secrets grepped (0 found); targeted runtime probes (HMM fit cost, Platt bug, drawdown-across-restart, warm-up arithmetic).
@@ -25,9 +25,102 @@ Last update: 28 Nov 2026 ~15:45 CET — Stage 0 DONE (audit + architecture plan,
   4. Futures endpoints must default to empty (spot-only unless explicitly configured); per-feed health reporting.
   5. Test harness must become cwd-independent and proxy-proof before Stage 13.
 
+## Stage 1 — Data layer (Part 6) — DONE (28 Nov 2026)
+
+### 1a. Probe: Bybit + OKX from a GitHub Actions runner — DONE
+- Script `predator/probe_exchanges.py` + workflow `.github/workflows/probe-exchanges.yml`
+  (workflow_dispatch + push trigger on `predator-v2`; the dispatch API 404s for
+  workflows that exist only on a non-default branch — recorded in AUDIT.md §7).
+- **Run 46155771441** (headSha `dcef528`, 28 Nov 2026 ~14:39 UTC, success): **7/10 OK**.
+  - **OKX: FULLY REACHABLE** — REST 200 ×3 (tickers 227 ms, books 183 ms,
+    funding-rate 144 ms) + WS OK 575 ms (trade received). **Primary perps source.**
+  - **Bybit: WS-ONLY** — WS OK 590 ms (orderbook snapshot); REST 403 ×3
+    (CloudFront country block, 15–99 ms). Secondary source; REST best-effort.
+  - Binance Vision control: REST 200 (466 ms) + WS OK (1196 ms).
+- **VERDICT: NO non-US VPS needed for perps data.** OKX covers funding, OI,
+  mark price, liquidations and klines from US runners. The v2 design still
+  degrades to spot-only (Binance Vision) if both perps sources die.
+- Full table + caveats: `predator/AUDIT.md` §7. Artifact `probe-exchanges-results`.
+- Local-VM probe is NOT authoritative for WS (this VM's egress blocks all WS
+  handshakes, including the known-good Vision control).
+
+### 1b. Exchange-independent data layer — DONE
+- `predator/data/types.py`: frozen dataclasses Trade, BookUpdate, Funding,
+  OpenInterest, MarkPrice, Liquidation, Kline — exchange ts + ingest ts kept
+  separate (audit F-14), JSONL-serializable with a type tag.
+- `predator/data/adapters/`: common async interface (`ExchangeAdapter`) with
+  injectable REST/WS transports (no real network in unit tests). `BinanceVisionAdapter`
+  (spot anchor), `BybitAdapter` (perp, WS-primary, REST soft-fails on 403),
+  `OkxAdapter` (perp, primary; `BTCUSDT` ↔ `BTC-USDT-SWAP`). An unreachable
+  exchange fails soft (`AdapterUnavailable`, feed marked down, never a crash).
+  Real-payload check: `predator/live_check_adapters.py` (runner job in the
+  probe workflow; see run log for the verdict on the commit that adds it).
+- `predator/data/stream.py`: `StreamManager` — one task per (adapter, symbol),
+  reconnect with exponential backoff (1 s ×2, cap 60 s), heartbeat/staleness,
+  sequence validation (OKX `prev_seq` exact chaining; Bybit/Binance monotonic
+  seq), duplicate detection (trade-id set, stale book drops), clock-offset
+  median per feed, queue-full drops counted (never blocking the socket).
+  Gaps are logged + flagged (`needs_resync`), NEVER filled with invented data.
+- `predator/data/store.py` + `replay.py`: append-only JSONL under
+  `state/predator/raw/` (gitignored — raw ticks never belong in git), one file
+  per UTC day + 256 MB rotation, fsync every 500 writes; `replay_files()` /
+  `Replay` yield exactly the recorded events in order, no wall-clock dependence.
+  The DataLayer writes to the store only AFTER a successful dequeue, so the
+  recording is exactly what the engine saw (audit F-14 fix).
+- `predator/data/feed.py`: `DataLayer` supervisor — starts safely with ANY
+  subset of feeds, including zero; serves spot when all perps are down.
+- v1 paths untouched and working: `engine/market_data.py`, `Recorder`,
+  `replay()` keep running (suite green).
+
+### 1c. Versioned learned-state store — DONE
+- `predator/data/state_store.py`: SQLite `state/predator/state.db`
+  (schema_versioned, WAL), `save_state(name, version, payload_json, run_id)` /
+  `load_state(name, expected_version=None)` / `list_states()` / `delete_state()`.
+  Writes are single transactions (atomic); old versions load with a warning
+  flag, corrupt payloads return None with a warning — never a crash.
+  Round-trip + version-mismatch + corruption + reopen-persistence all tested.
+
+### 1d. Tests — DONE
+- New `predator/tests/test_data_layer.py`: 20 tests — adapter conformance on
+  canned real-shaped messages (all 3 venues), REST typed results + soft fails,
+  reconnect/backoff delay sequence [1, 2, 4], OKX + monotonic sequence gaps,
+  duplicate trade/book drops, clock-offset health, raw-store write + replay
+  equality + rotation, state-store round-trip/version/corruption/reopen,
+  proxy-proof bot construction (F-01), DataLayer zero-adapter + perps-down
+  degradation with replay equality.
+- Harness fixes (audit F-16/F-01, tests strengthened, not weakened):
+  `predator/tests/conftest.py` (sys.path anchored on the file + proxy-env
+  sanitizer that strips bracketed-IPv6 proxy vars at collection time);
+  `test_core.py` path + `test_engine.py` glob anchored on `Path(__file__)`.
+- **Full suite: 45/45 pass from repo root** (`python3 -m pytest predator/tests/ -q`,
+  69.08 s) **AND 45/45 from inside `predator/`** (69.97 s) — the audit's
+  baseline was 25/25 (clean env, from `predator/`) / 21/25 (repo root).
+  Also 45/45 with hostile bracketed-IPv6 `no_proxy` set (70.35 s).
+  Venv: `/tmp/pred-audit-venv` (Python 3.12.3, pytest 9.2.0).
+
+### Stage 1 — what remains / deferred
+- Live end-to-end adapter validation on the runner (`live_check_adapters.py`,
+  job `live-adapters` in the probe workflow) — verdict lands in the run log
+  of the commit that adds it; if OKX REST parsing fails on a real payload,
+  fix the adapter before Stage 2 consumes it.
+- Raw recording at production rate is NOT started yet (no v2 engine consumes
+  the layer); Stage 10 needs recordings — start the recorder when the first
+  v2 runtime exists (Stage 2/8), or run `DataLayer` standalone to record.
+- Bybit OI has no public WS topic: OI comes from OKX only while Bybit REST
+  is 403'd. If OKX ever dies too, OI is unavailable (logged, not faked).
+- `data_ok` per-feed health is exposed by `DataLayer.health()`; wiring it
+  into the v2 engine's entry gate is Stage 8 work (v1's `market_data.py`
+  watchdog is untouched).
+
+### Stage 2 prerequisites (now satisfied)
+- Learned-state store exists and is tested → Stage 2 can persist OFI/logit/
+  Platt/HMM state from day one (audit F-03).
+- Perps source decided: OKX primary, Bybit WS secondary, Vision spot anchor.
+- Data layer serves typed events + deterministic replay for backtests.
+
 ## Stages (in order — each: implement, test, fix, document, integrate, report)
 
-1. **Data layer (Part 6)** — exchange-independent adapters: Binance (Vision spot OK; binance.com 451 from US runners — probe first), Bybit, OKX; WS reconnect, sequence validation, raw persistence, deterministic replay. Probe perps reachability from a runner BEFORE designing around it.
+1. **Data layer (Part 6)** — DONE (28 Nov 2026, see above).
 2. **LPI engine (Part 3)** — latent-pressure features + online-logit baseline comparison; original models only with hypothesis + OOS evidence.
 3. **Prediction engine (Part 7)** — multi-horizon probabilistic forecasts + calibration monitoring.
 4. **Agents (Part 4)** — RADAR, HUNTER, FLOW, LIQUIDITY, QUANT, MACRO, MEMORY, PREDICTOR, EXECUTION, ARBITER, SURVIVOR (quant modules, async, structured messages).

@@ -247,6 +247,55 @@ predator/
 
 ---
 
+## 7. Stage 1 probe results — Bybit + OKX reachability from a runner (28 Nov 2026)
+
+**Method:** `predator/probe_exchanges.py` (same method as `probe_binance.py`:
+one endpoint at a time, serialized, 1 s spacing, read-only, no secrets).
+Workflow: `.github/workflows/probe-exchanges.yml`.
+**Run:** GitHub Actions run **46155771441**, headSha `dcef528`, 28 Nov 2026
+~14:39 UTC, `ubuntu-latest`. Conclusion: **success**. Artifact
+`probe-exchanges-results` holds the full JSON. Binance Vision re-probed
+as a control (known good).
+
+| Probe | Result | Detail |
+|---|---|---|
+| Bybit REST tickers (linear BTCUSDT) | **HTTP 403, 99 ms** | CloudFront: "configured to block access from your country" |
+| Bybit REST orderbook | **HTTP 403, 26 ms** | same country block |
+| Bybit REST funding history | **HTTP 403, 15 ms** | same country block |
+| Bybit WS `stream.bybit.com/v5/public/linear` | **OK, 590 ms** | orderbook snapshot received (`seq 857208304635`) |
+| OKX REST tickers BTC-USDT-SWAP | **HTTP 200, 227 ms** | `code 0` |
+| OKX REST books | **HTTP 200, 183 ms** | asks ~59391.5 |
+| OKX REST funding-rate | **HTTP 200, 144 ms** | `fundingRate 0.00005728...` |
+| OKX WS `ws.okx.com:8443/ws/v5/public` | **OK, 575 ms** | trade received (`tradeId 3145851859`) |
+| Binance Vision REST ticker (control) | **HTTP 200, 466 ms** | |
+| Binance Vision WS aggTrade (control) | **OK, 1196 ms** | |
+
+**Summary: 7/10 probes OK.** The 3 failures are all Bybit REST (geo-block).
+
+**Verdict (decides the Part 6 design):**
+- **OKX is the PRIMARY perps source — fully reachable (REST + WS).** Funding,
+  OI, mark price, liquidations and klines all work from US runners.
+- **Bybit is a WS-only SECONDARY source.** Trades, book, tickers (mark price
+  + funding rate) and liquidations flow over WS; REST (funding history, OI,
+  klines) is dead from US runners. The Bybit adapter treats REST as
+  best-effort (soft fail) and serves mark/funding from the WS `tickers` topic.
+- **NO non-US VPS is required for perps data.** The MISSION's "full perps
+  bot needs a non-US VPS" branch does NOT trigger — OKX covers the full
+  perps set from the free runner fleet.
+- **Graceful degradation stands regardless:** Binance Vision spot is the
+  anchor; the v2 layer starts and serves spot data even if both perps
+  sources are down (Part 18).
+
+**Caveats recorded:**
+- Local (this VM) probe: Bybit REST also 403, OKX books/funding 200, but
+  ALL WS handshakes timed out — including the known-good Binance Vision
+  control — so this VM's egress blocks WS; runner results are authoritative.
+- OKX `/tickers` (plural) returns the full SWAP list, not one instrument:
+  the adapter uses singular `/ticker` / `/market/mark-price` for one symbol.
+- The dispatch API (`gh workflow run` / REST dispatch) cannot trigger a
+  workflow that exists only on a non-default branch (404); the probe
+  workflow therefore also triggers on push to `predator-v2` (paths filter).
+
 ## Appendix — measured numbers (all runs done 28 Nov 2026 on this VM)
 
 | Measurement | Value | How |

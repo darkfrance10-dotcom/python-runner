@@ -1,4 +1,5 @@
 import os, subprocess, re, pytest
+from pathlib import Path
 from config import load_config, LiveTradingForbidden
 from engine.portfolio import Portfolio
 from execution.paper_executor import PaperExecutor, Order, Book
@@ -16,7 +17,8 @@ def test_live_mode_refused():
     assert "SECRET" not in repr(load_config({"TELEGRAM_BOT_TOKEN": "SECRET"}))
 
 def test_no_network_or_exchange_code_in_execution():
-    src = open("execution/paper_executor.py").read()
+    # Path anchored on this file, not on the pytest cwd (audit F-16).
+    src = (Path(__file__).resolve().parent.parent / "execution" / "paper_executor.py").read_text()
     assert not re.search(r"import (requests|ccxt|httpx|aiohttp|websockets)", src)
 
 def test_latency_no_lookahead():
