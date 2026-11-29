@@ -65,6 +65,23 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Filet de sécurité (29 nov.) : une base >100 Mo fait rejeter le push
+          # par GitHub (c'est ce qui a perdu la base du run de nuit, 1 Go).
+          # On purge les tables volumineuses et VACUUM avant de committer.
+          # Avec le moteur allégé, la base fait ~15 Mo — le trim ne sert
+          # normalement à rien, c'est juste une assurance.
+          python3 - <<'EOF'
+          import sqlite3, os
+          db = "state/predator-v11/predator.db"
+          if os.path.exists(db):
+              c = sqlite3.connect(db)
+              c.execute("DELETE FROM events WHERE kind='book'")
+              c.execute("DELETE FROM signals WHERE action NOT IN ('BUY','SELL')")
+              c.execute("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY ts DESC LIMIT 400)")
+              c.execute("VACUUM")
+              c.commit(); c.close()
+              print("DB apres trim:", os.path.getsize(db)//1024, "Ko")
+          EOF
           git add state/predator-v11/ || true
           git diff --cached --quiet || git commit -m "never-stop-v11 state [skip ci]"
           git pull --rebase origin main || true
