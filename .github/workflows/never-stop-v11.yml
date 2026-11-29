@@ -78,6 +78,9 @@ jobs:
               c.execute("DELETE FROM events WHERE kind='book'")
               c.execute("DELETE FROM signals WHERE action NOT IN ('BUY','SELL')")
               c.execute("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY ts DESC LIMIT 400)")
+              c.commit()  # obligatoire AVANT VACUUM : sinon "cannot VACUUM from
+              # within a transaction" et le commit d'état crash (run 10:13 UTC
+              # du 29 nov. perdu à cause de ça)
               c.execute("VACUUM")
               c.commit(); c.close()
               print("DB apres trim:", os.path.getsize(db)//1024, "Ko")
