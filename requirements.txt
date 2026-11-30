@@ -1,8 +1,9 @@
-requests==2.32.3
-pandas==2.2.3
-# PROJECT PREDATOR (bot crypto papier, dossier predator/)
-python-telegram-bot>=21
-python-dotenv>=1.0
 numpy>=1.26
-websockets>=12
-aiohttp>=3.9
+scikit-learn>=1.4        # used by research/hypotheses.py (and the optional experimental GBM member)
+requests>=2.31
+websockets>=12.0
+python-dotenv>=1.0
+streamlit>=1.35          # dashboard only
+pandas>=2.0              # dashboard only
+pytest>=8.0
+pytest-asyncio>=0.23

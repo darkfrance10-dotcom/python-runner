@@ -1,0 +1,21 @@
+{
+  "name": "generic-trailing-template",
+  "account_size": 1000.0,
+  "profit_target_pct": 8.0,
+  "daily_drawdown_pct": 3.0,
+  "daily_drawdown_basis": "start_of_day_equity",
+  "overall_drawdown_pct": 6.0,
+  "drawdown_type": "trailing",
+  "trailing_lock_at_initial": false,
+  "max_leverage": 5.0,
+  "max_open_positions": null,
+  "min_trading_days": 4,
+  "min_trade_minutes": 0.0,
+  "consistency_max_day_share_pct": 40.0,
+  "news_blackouts": [],
+  "weekend_flat": false,
+  "allow_automation": null,
+  "payout_min_profit_pct": null,
+  "payout_min_days": 0,
+  "notes": "TEMPLATE. Verify current official rules (including whether automated trading is allowed) before use."
+}

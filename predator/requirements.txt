@@ -1,7 +1,0 @@
-python-telegram-bot>=21
-python-dotenv>=1.0
-pytest>=8
-numpy>=1.26
-websockets>=12
-aiohttp>=3.9
-pytest-asyncio>=0.23
