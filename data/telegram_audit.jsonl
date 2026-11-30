@@ -9,3 +9,4 @@
 {"ts": 1796055666.9403408, "user": "7493922358", "cmd": "/balance", "outcome": "OK"}
 {"ts": 1796055671.837589, "user": "7493922358", "cmd": "/positions", "outcome": "OK"}
 {"ts": 1796055674.9120884, "user": "7493922358", "cmd": "/performance", "outcome": "OK"}
+{"ts": 1796074278.622068, "user": "7493922358", "cmd": "/status", "outcome": "OK"}
